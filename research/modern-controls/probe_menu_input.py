@@ -9,6 +9,7 @@ import argparse
 import hashlib
 from pathlib import Path
 import sys
+import struct
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -68,6 +69,46 @@ def main():
     ]
     for insn in dis.disasm(code[start-base:end-base], start):
         lines.append(f"{insn.address:08X}  {insn.mnemonic:<9} {insn.op_str}")
+    # The first PC-relative LDR in updateMenuInput loads a table pointer.
+    # Its literal is at start+0x2a4 in the verified USA/EUR layouts.
+    def words(address, count):
+        offset = address - base
+        if not (0 <= offset <= len(code) - 4 * count):
+            raise ValueError(f"Address outside initialized game image: 0x{address:08X}")
+        return struct.unpack_from("<" + "I" * count, code, offset)
+
+    literal = start + 0x2a4
+    menu_table, context_ptr, second_table = words(literal, 3)
+    lines += [
+        "",
+        "MENU TABLE DATA (not instructions)",
+        f"Literal at 0x{literal:08X}: menu table=0x{menu_table:08X}",
+        f"Context pointer=0x{context_ptr:08X}, second table=0x{second_table:08X}",
+        "row  source_record_address  source_word0  source_mask  output_record_address  index  output_mask",
+    ]
+    for i in range(18):
+        src = menu_table + 8 * i
+        dst = menu_table + 0x90 + 8 * i
+        word0, mask = words(src, 2)
+        index, output = words(dst, 2)
+        lines.append(f"{i:02}   {src:08X}  {word0:08X}  {mask:08X}  {dst:08X}  {index:08X}  {output:08X}")
+
+    # Upstream symbols locate the gameplay mapping. EUR's data layout is
+    # identical, but use the regional translation when present.
+    gameplay_table = 0x00FB8260
+    if version.get("shifts"):
+        gameplay_table = shifts.translate(gameplay_table)
+    if gameplay_table is None:
+        parser.error("Gameplay mapping address unavailable.")
+    masks = words(gameplay_table, 16)
+    action_offset = gameplay_table + 0x40 - base
+    if not (0 <= action_offset <= len(code) - 32):
+        parser.error("Gameplay action table is outside the game image.")
+    actions = struct.unpack_from("<16H", code, action_offset)
+    lines += ["", f"GAMEPLAY MAP at 0x{gameplay_table:08X}", "row  input_mask  action_mask"]
+    for i, (mask, action) in enumerate(zip(masks, actions)):
+        lines.append(f"{i:02}   {mask:08X}  {action:04X}")
+
     if args.output.exists():
         parser.error(f"Output already exists: {args.output}. Choose a new -o path.")
     args.output.write_text("\n".join(lines) + "\n", encoding="utf-8")
