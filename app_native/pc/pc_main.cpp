@@ -1138,7 +1138,9 @@ int main(int argc, char* argv[]) {
     if (app_setting("Graphics", "HdPackSize", "full") == "half") SetEnv("MH4N_HD_SCALE", "half", false);
     MakeDirs(user);
     game_options_init(user);
-    // a code mod that is on (the single-screen mod): the touch screen's menus are on the top screen
+    // Experimental opt-in for code mods that do not move the game's menus themselves.
+    // Keep the existing protection by default; this is a startup-only test switch.
+    const bool allow_native_onescreen = Env("MH4U_ALLOW_ONESCREEN_CODE_MODS") == "1";
     bool code_mod = false, touch_start_set = false;
     {
         const auto mods = mh4n::mods::Enabled(mh4n::mods::Folder(user), content_title_of(game));
@@ -1147,7 +1149,7 @@ int main(int argc, char* argv[]) {
         if (start == "hidden" || start == "shown") {
             ui_set_bottom_default(start == "shown");
             touch_start_set = true;
-        } else if (code_mod) {
+        } else if (code_mod && !allow_native_onescreen) {
             ui_set_bottom_default(false);
         }
     }
@@ -1168,11 +1170,15 @@ int main(int argc, char* argv[]) {
         const std::string env_one = Env("MH4U_SINGLE_SCREEN");
         const std::string run_one = env_one.empty() ? one : env_one;
         const bool run_on = run_one == "1" || run_one == "on" || run_one == "true" || run_one == "yes";
-        ui_set_one_screen(code_mod || (run_on && content_title() == kContentTitle));
-        if (code_mod) {
+        if (code_mod && allow_native_onescreen) {
+            Logf("one screen: experimental code-mod override, native single-screen requested %s", run_on ? "on" : "off");
+        }
+        const bool block_native_onescreen = code_mod && !allow_native_onescreen;
+        ui_set_one_screen(block_native_onescreen || (run_on && content_title() == kContentTitle));
+        if (block_native_onescreen) {
             SetEnv("MH4U_SINGLE_SCREEN", "off");
             if (on) Logf("one screen: off for this start (a code mod is on)");
-        } else if (on && !touch_start_set && content_title() == kContentTitle) {
+        } else if ((code_mod ? run_on : on) && !touch_start_set && content_title() == kContentTitle) {
             ui_set_bottom_default(false);
         }
     }
