@@ -1,0 +1,55 @@
+name: Windows development build
+
+on:
+  push:
+    branches:
+      - feature/modern-controls
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-dev-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build tools
+        shell: pwsh
+        run: |
+          python -m pip install "cmake>=3.25,<4" ninja
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tool = 'llvm-mingw-20241217-ucrt-x86_64'
+          $archive = Join-Path $env:RUNNER_TEMP "$tool.zip"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/20241217/$tool.zip" -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $env:RUNNER_TEMP -Force
+          "LLVM_MINGW=$(Join-Path $env:RUNNER_TEMP $tool)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build and package using upstream script
+        shell: bash
+        env:
+          PACK: '1'
+        run: bash scripts/build_pc.sh
+
+      - name: Upload Windows development package
+        uses: actions/upload-artifact@v4
+        with:
+          name: MH4U-Windows-${{ github.sha }}
+          path: |
+            build/pc/MH4U-PC-*.zip
+            build/pc/MH4U-PC-*.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
