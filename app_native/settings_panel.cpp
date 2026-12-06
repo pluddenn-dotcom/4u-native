@@ -218,6 +218,7 @@ struct Draft {
     int hue = 0, temperature = 0, tint = 0, brightness = 0, contrast = 0, saturation = 0, gamma = 0;
     bool stats = false, shadows = true, reverb = true;
     bool rec_audio = false;  // (1.0.2) [Audio] ScreenRecording: the sound through the phone's usual path (android_main.cpp)
+    bool allow_onescreen_code_mods = false;  // PC: opt-in policy, read at startup
     bool hd_half = false;  // Texture packs > Pack texture size: half ([Graphics] HdPackSize = half; MH4N_HD_SCALE, 1.0.1)
     bool frame_gen = false;  // [Graphics] FrameGen: a made-up picture between each two of the game's (frame_gen.h)
     bool ps1_filter = false;  // (1.0.1.1) [Graphics] Ps1Filter: the PS1 filter (settings_ps1.inc), off as the app comes
@@ -291,6 +292,17 @@ struct Draft {
 std::vector<mh4n::mods::Mod> g_mod_info;
 std::vector<std::string> g_mods_found_off;  // (content_mods_found_off: added off from the game folder, a note says so)
 std::vector<std::string> g_cheat_names;
+
+// The running PC session uses the policy captured at startup, not the next session\'s draft.
+bool native_onescreen_code_mods_allowed() {
+#ifndef __ANDROID__
+    const char* active = std::getenv("MH4U_ONESCREEN_CODE_MODS_ACTIVE");
+    return active && std::strcmp(active, "1") == 0;
+#else
+    return false;
+#endif
+}
+bool onescreen_code_mod();
 
 // The options as the app comes (first_run.cpp writes the same into a new mh4u.ini, and android_main.cpp adds a key the
 // app's own mh4u.ini lacks): what Reset puts back, and what a key the files lack reads as (load)
@@ -914,6 +926,9 @@ Draft load() {
     d.stats = app_setting_bool("Graphics", "FpsCounter", false);
     d.shadows = app_setting_bool("Graphics", "Shadows", true);
     d.hd_half = app_setting("Graphics", "HdPackSize", "full") == "half";
+#ifndef __ANDROID__
+    d.allow_onescreen_code_mods = app_setting_bool("Graphics", "AllowSingleScreenWithCodeMods", false);
+#endif
     d.number_size = app_setting("Graphics", "DamageNumberSize", "medium");
     d.number_colour = app_setting("Graphics", "DamageNumberColour", "white");
     d.number_style = app_setting("Graphics", "DamageNumberStyle", "classic");
@@ -1056,7 +1071,8 @@ void set_network(const Draft& d) {
 bool dirty() { return !(s.draft == s.saved); }
 // What needs the game to start again: the widescreen, the 3D resolution, the GPU driver, the mods
 bool cold_differs(const Draft& a, const Draft& b) {
-    return a.widescreen != b.widescreen || a.scale != b.scale || a.driver != b.driver || a.mods != b.mods;
+    return a.widescreen != b.widescreen || a.scale != b.scale || a.driver != b.driver || a.mods != b.mods ||
+           a.allow_onescreen_code_mods != b.allow_onescreen_code_mods;
 }
 
 // The frame rate's cap to the screen's refresh rate (GameActivity.setFrameCap) and to the performance hints
@@ -1131,9 +1147,7 @@ bool save() {
     // screen, shown again without them (as at the start, android_main.cpp)
     if (d.single_screen != o.single_screen) {
         ui_set_bottom_default(!is_on(d.single_screen));
-        bool code_mod = false;  // (onescreen_code_mod's: a code mod on keeps them on the top screen, the row can't change)
-        for (const auto& m : g_mod_info) code_mod |= m.on && m.code;
-        if (!code_mod) ui_set_one_screen(is_on(d.single_screen) && content_title() == kContentTitle);
+        if (!onescreen_code_mod()) ui_set_one_screen(is_on(d.single_screen) && content_title() == kContentTitle);
     }
     // the app's
     static const char* const LOW_END_KEYS[] = {"off", "on", "toaster", "brick"};
@@ -1143,6 +1157,10 @@ bool save() {
     app_setting_set("Graphics", "FpsCounter", d.stats ? "on" : "off");
     app_setting_set("Graphics", "Shadows", d.shadows ? "on" : "off");
     if (d.hd_half != o.hd_half) app_setting_set("Graphics", "HdPackSize", d.hd_half ? "half" : "full");
+#ifndef __ANDROID__
+    if (d.allow_onescreen_code_mods != o.allow_onescreen_code_mods)
+        app_setting_set("Graphics", "AllowSingleScreenWithCodeMods", d.allow_onescreen_code_mods ? "on" : "off");
+#endif
     if (d.number_size != o.number_size) app_setting_set("Graphics", "DamageNumberSize", d.number_size);
     if (d.number_colour != o.number_colour) app_setting_set("Graphics", "DamageNumberColour", d.number_colour);
     if (d.number_style != o.number_style) app_setting_set("Graphics", "DamageNumberStyle", d.number_style);
@@ -4129,6 +4147,7 @@ MENU_ENTRY("system", 75, shortcut_row);
 // single_screen, which applies at the game's next frame. Off while a code mod is on: a single-screen mod (jM5557's,
 // Heavenfall) moves the same menus with its own code, and android_main.cpp then keeps it off for the game.
 bool onescreen_code_mod() {
+    if (native_onescreen_code_mods_allowed()) return false;
     for (const auto& m : g_mod_info)
         if (m.on && m.code) return true;
     return false;
@@ -4140,9 +4159,16 @@ void onescreen_rows(std::vector<Row>& r, Draft& c) {
         r.back().value = say("Off (a code mod is on)", "No (hay un mod de código activo)");
         r.back().toggle = -1;
     }
+#ifndef __ANDROID__
+    add_bool(r, "onescreen.code_mods", "Allow single-screen with code mods", &c.allow_onescreen_code_mods);
+    r.back().cold = true;
+    r.back().help = say("Experimental compatibility option. Allows the native single-screen layout with code mods after a full restart. Only enable for mods that do not change menu layouts themselves. Disable for Heavenfall or standalone single-screen mods. The normal Single-screen mode switch controls the layout after restarting.",
+                        "Opcion experimental. Permite el modo de una pantalla nativo con mods de codigo tras reiniciar. Activar solo con mods que no cambien los menus. Desactivar para Heavenfall o mods de una pantalla. Tras reiniciar, el ajuste de una pantalla controla el modo.");
+#endif
 }
-void reset_onescreen() {  // (not while a code mod is on: its row can't change then either)
+void reset_onescreen() {  // (not while a code mod blocks it)
     if (!onescreen_code_mod()) s.draft.single_screen = defaults().single_screen;
+    s.draft.allow_onescreen_code_mods = false;
 }
 // (MENU.md 3.2: first on Screen and HUD)
 MENU_ENTRY("graphics/screen", 5, [](std::vector<Row>& r) { onescreen_rows(r, s.draft); }, reset_onescreen);
@@ -5196,7 +5222,7 @@ const Help HELP[] = {
      "Algunos drivers viejos de Adreno dibujan destellos de colores sobre la imagen 3D con una resolución 3D baja: Automático la dibuja al menos a 3x en ese caso. Si tu teléfono no los muestra, o para ganar velocidad, elige No."},
     {"widescreen", "Match the screen: the top screen as wide as your phone's, with nothing left over. 16:9: that shape, with bars on a wider screen. Off: the 3DS's own shape.",
      "Igual a la pantalla: la pantalla superior tan ancha como la del teléfono, sin bordes. 16:9: esa forma, con barras en una pantalla más ancha. No: la forma de la 3DS."},
-    {"single_screen", "The menus of the 3DS's touch screen drawn on the top screen, by the game, in every language: the title menu, quest lists and boards, the canteen, shops, Palico menus, help pages and yes / no questions. The touch screen starts hidden (its button brings it back) and keeps what needs a finger: the town's map, the World Map, the keyboard and the character creation. Off while a code mod is on (jM5557's single-screen mod, Heavenfall): they move the same menus themselves. Based on Heavenfall's single-screen mode, by popzol and BlitzWOLF. It applies at once. To see the map on the main screen, take the Map off your panels in Customize Panels (quest menu): the game draws it there.",
+    {"single_screen", "The menus of the 3DS's touch screen drawn on the top screen, by the game, in every language: the title menu, quest lists and boards, the canteen, shops, Palico menus, help pages and yes / no questions. The touch screen starts hidden (its button brings it back) and keeps what needs a finger: the town's map, the World Map, the keyboard and the character creation. Off by default while a code mod is on (jM5557's single-screen mod, Heavenfall): they move the same menus themselves. On PC, the experimental compatibility option permits compatible mods after a restart. Based on Heavenfall's single-screen mode, by popzol and BlitzWOLF. It applies at once. To see the map on the main screen, take the Map off your panels in Customize Panels (quest menu): the game draws it there.",
      "Los menús de la pantalla táctil de la 3DS dibujados en la pantalla superior, por el juego, en todos los idiomas: el menú de título, las listas y tablones de misiones, la cantina, las tiendas, los menús de los Felyne, las páginas de ayuda y las preguntas de sí o no. La pantalla táctil empieza oculta (su botón la vuelve a mostrar) y conserva lo que se usa con el dedo: el mapa del pueblo, el mapa del mundo, el teclado y la creación del personaje. Apagado mientras haya un mod de código activo (el mod de una pantalla de jM5557, Heavenfall): mueven esos menús por su cuenta. Basado en el modo de una pantalla de Heavenfall, de popzol y BlitzWOLF. Se aplica al momento. Para ver el mapa en la pantalla principal, quita el Mapa de tus paneles en Personalizar paneles (menú de misión): el juego lo dibuja ahí."},
     {"hud_size", "The size of the game's HUD on the main screen, 60 to 100 %: every part goes smaller toward its corner (the clock, health, stamina, sharpness and names at the top left, the map and the target camera at the top right, the items at the bottom right), with the talk and yes / no windows of the quests and the rest of the game's HUD. It applies at once. Each part can also be made smaller, larger or hidden in Customize controls and HUD.",
      "El tamaño del HUD del juego en la pantalla principal, de 60 a 100 %: cada parte se achica hacia su esquina (el reloj, la vida, el aguante, el filo y los nombres arriba a la izquierda, el mapa y la cámara de objetivo arriba a la derecha, los objetos abajo a la derecha), junto con las ventanas de diálogo y de sí o no de las misiones y el resto del HUD del juego. Se aplica al momento. Cada parte también se puede achicar, agrandar u ocultar en Personalizar controles y HUD."},
