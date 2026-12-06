@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Local, read-only investigation of MH4U's menu input routine.
 
-Run against your own decrypted USA v1.3.0 update CIA. No game files are
+Run against your own decrypted USA v1.3.0 or EUR v1.1.0 update CIA. No game files are
 committed or distributed; the extracted files are kept in a temporary
 directory and removed after use. The report stays local.
 """
@@ -18,6 +18,7 @@ import codebin2elf
 import exheader
 import extract_ncch
 import game_version
+import version_map
 
 
 def main():
@@ -37,12 +38,21 @@ def main():
         code = codebin2elf.load_code(header, (folder / "code.bin").read_bytes())
 
     version = game_version.by_code(code, game_version.load_versions())
-    if not version or version.get("key") != "usa_v130":
+    if not version or version.get("key") not in {"usa_v130", "eur_v110"}:
         name = version.get("name", "unknown") if version else "unknown"
-        parser.error(f"First probe targets USA v1.3.0 only; detected {name}. No patch applied.")
+        parser.error(f"Probe supports USA v1.3.0 and EUR v1.1.0; detected {name}. No patch applied.")
 
     base = header.text.address
     start, end = 0x006949A0, 0x00694C98
+    if version.get("shifts"):
+        shifts = version_map.Shifts.load(str(ROOT / "mh4n" / version["shifts"]))
+        # Require the entire candidate window to map with one constant shift.
+        mapped = [shifts.translate(a) for a in range(start, end + 1, 4)]
+        if any(a is None for a in mapped) or any(
+            a != mapped[0] + i * 4 for i, a in enumerate(mapped)
+        ):
+            parser.error("Menu input window has no contiguous regional mapping.")
+        start, end = mapped[0], mapped[-1]
     if not (base <= start < end <= base + header.text.size):
         parser.error("Menu routine is outside the expected text segment.")
 
