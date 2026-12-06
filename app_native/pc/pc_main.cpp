@@ -1138,9 +1138,14 @@ int main(int argc, char* argv[]) {
     if (app_setting("Graphics", "HdPackSize", "full") == "half") SetEnv("MH4N_HD_SCALE", "half", false);
     MakeDirs(user);
     game_options_init(user);
-    // Experimental opt-in for code mods that do not move the game's menus themselves.
-    // Keep the existing protection by default; this is a startup-only test switch.
-    const bool allow_native_onescreen = Env("MH4U_ALLOW_ONESCREEN_CODE_MODS") == "1";
+    // Opt-in for code mods that do not move the game's menus themselves.
+    // Keep the existing protection by default; read the policy at startup.
+    const std::string onescreen_override = Env("MH4U_ALLOW_ONESCREEN_CODE_MODS");
+    const bool allow_native_onescreen = onescreen_override.empty()
+        ? app_setting_bool("Graphics", "AllowSingleScreenWithCodeMods", false)
+        : onescreen_override == "1";
+    // Record the effective startup policy for the settings panel; changing the saved setting needs a restart.
+    SetEnv("MH4U_ONESCREEN_CODE_MODS_ACTIVE", allow_native_onescreen ? "1" : "0");
     bool code_mod = false, touch_start_set = false;
     {
         const auto mods = mh4n::mods::Enabled(mh4n::mods::Folder(user), content_title_of(game));
