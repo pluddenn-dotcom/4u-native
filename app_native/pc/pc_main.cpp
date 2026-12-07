@@ -1502,6 +1502,7 @@ int main(int argc, char* argv[]) {
             Logf("Modern Tweaks: D-pad item scrolling %s", modern_dpad_items ? "on" : "off");
         }
         constexpr u32 item_directions = mh4n::kPadLeft | mh4n::kPadRight;
+        constexpr u32 camera_directions = item_directions | mh4n::kPadUp | mh4n::kPadDown;
         const u32 dpad = pad.buttons & item_directions;
         const u32 pressed = dpad & ~modern_dpad_last;
         modern_dpad_last = dpad;
@@ -1509,9 +1510,11 @@ int main(int argc, char* argv[]) {
         if (modern_dpad_items && !ui_settings_open() && !touch_editor_holds() && !pc_help_open()) {
             const auto state = Port::Hooks::CurrentGameState();
             if (state.place == Port::Hooks::GameState::PLACE_QUEST && state.menu == 0 &&
-                state.front_end != 1 && state.item_bar_shown == 1) {
-                game_buttons &= ~item_directions;
-                if (dpad != item_directions) {
+                state.front_end != 1) {
+                // In normal hunt gameplay the D-pad is reserved for items, even if the bar
+                // is temporarily hidden. Up/down remain available for future native actions.
+                game_buttons &= ~camera_directions;
+                if (state.item_bar_shown == 1 && dpad != item_directions) {
                     if (pressed & mh4n::kPadLeft) Port::Hooks::ScrollItemBar(-1);
                     if (pressed & mh4n::kPadRight) Port::Hooks::ScrollItemBar(1);
                 }
