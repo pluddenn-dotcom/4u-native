@@ -1518,7 +1518,9 @@ int main(int argc, char* argv[]) {
                 state.front_end != 1) {
                 // Reserve all four directions during a hunt; only scroll with the bar visible.
                 game_buttons &= ~camera_directions;
+                // Give a held original L button priority over modern item selection.
                 can_scroll = state.item_bar_shown == 1 && !paused_minimized &&
+                             ((pad.buttons | ui.buttons) & mh4n::kPadL) == 0 &&
                              (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
             }
         }

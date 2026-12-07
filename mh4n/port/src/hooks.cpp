@@ -1683,7 +1683,7 @@ void PanelIsTapped(RCtx* ctx, RFunc original) {
 /// button keeps its own action too, so pick one the game doesn't use).
 std::atomic<u32> host_triggers{0};  // SetHostTriggers: ZL 0x400 and ZR 0x800, as the held word has them
 
-void ItemBarHold(RCtx* ctx);  // (the item bar by touch, below)
+void ItemBarHold(RCtx* ctx, u32 held);  // (the item bar by touch or D-pad, below)
 void LockShotStep(RCtx* ctx, u32 held);  // (a bow's or a bowgun's shot to the monster locked on, below)
 void QolPadStep(RCtx* ctx, u32 pad);  // (jM5557's comforts, below)
 
@@ -1714,7 +1714,7 @@ void MhPadUpdate(RCtx* ctx, RFunc original) {
     if (target_tap_asked.exchange(false) && rd8(ctx, QUEST_HUD + HUD_STATE) == HUD_HUNTING) {
         wr8(ctx, QUEST_HUD + HUD_TARGET_REQUEST, 1);  // (the app's tap on the icon; only while hunting: the HUD clears it)
     }
-    ItemBarHold(ctx);
+    ItemBarHold(ctx, held);
     QolPadStep(ctx, pad);
     LockShotStep(ctx, held);
     UpdateSkip(ctx);
@@ -2604,26 +2604,106 @@ std::atomic<bool> item_open_asked{false};   // HoldItemBarOpen (touch)
 std::atomic<bool> modern_item_open{false}; // SetModernItemBarOpen (independent of touch)
 u32 item_open_set = 0;                      // the item info whose bit the hooks set, 0 none
 
-void ItemBarHold(RCtx* ctx) {
-    const bool asked = item_open_asked.load(std::memory_order_relaxed) ||
-                       (modern_item_open.load(std::memory_order_relaxed) &&
-                        rd8(ctx, QUEST_HUD + HUD_STATE) == HUD_HUNTING && !GameMenuOpen(ctx));
-    if (!asked && item_open_set == 0) {
-        return;
-    }
+// EUR v1.1.0 disassembly: the original handler sets +0x588 to 1 (and +0xe8 bit 0).
+// The input-copy routine tests +0x588 and masks six gameplay input words with 0x94.
+// Keep the game's selection state for HUD and animation, but make the input-copy routine
+// see the ordinary state while the local hunter's bar is owned by modern D-pad scrolling.
+constexpr u32 ITEMS_SELECTION = 0x588;
+constexpr u32 STATE_ITEM_COMMANDS = 0x3cc;
+constexpr u32 LEGACY_ITEM_SCROLL = 0xc000;   // the two action bits tested by the original handler
+constexpr u32 SPAD_L_HELD = 0x100;           // sPad's internal held word (not the host HID mask)
+bool modern_item_input_ready = false;        // both hook points must be present
+bool modern_item_legacy = false;
+u32 modern_input_hunter = 0, modern_input_items = 0;
+
+void ClearModernInputOwner() {
+    modern_input_hunter = modern_input_items = 0;
+}
+
+void ItemBarHold(RCtx* ctx, u32 held) {
+    const bool touch = item_open_asked.load(std::memory_order_relaxed);
+    modern_item_legacy = touch || (held & SPAD_L_HELD) != 0;
+    const bool hunting = rd8(ctx, QUEST_HUD + HUD_STATE) == HUD_HUNTING && !GameMenuOpen(ctx);
+    const bool modern = modern_item_input_ready && !modern_item_legacy && hunting &&
+                        modern_item_open.load(std::memory_order_relaxed);
+    const bool asked = touch || modern;
+    if (!hunting || modern_item_legacy || !modern_item_input_ready) ClearModernInputOwner();
+    if (!asked && item_open_set == 0 && modern_input_items == 0) return;
+
     int weapon = -1;
-    const u32 hunter = asked ? LocalHunter(ctx, &weapon) : 0;
+    const u32 hunter = (asked || modern_input_items != 0) ? LocalHunter(ctx, &weapon) : 0;
     const u32 items = hunter ? rd32(ctx, hunter + HUNTER_ITEMS) : 0;
-    if (item_open_set != 0 && item_open_set != items) {
-        // (let go, or another hunter's info now: the bit the hooks set goes, if that info is still a hunter's)
+    if (hunter != modern_input_hunter || items != modern_input_items || !HeapPointer(items)) {
+        ClearModernInputOwner();
+    }
+    const u32 open_items = asked && HeapPointer(items) ? items : 0;
+    if (item_open_set != 0 && item_open_set != open_items) {
+        // Release the existing open request as before; keep modern ownership for the
+        // input copy on the closing frame, until the game clears its selection state.
         if (HeapPointer(item_open_set)) {
             wr32(ctx, item_open_set + ITEMS_FLAGS, rd32(ctx, item_open_set + ITEMS_FLAGS) & ~ITEMS_FLAG_OPEN);
         }
         item_open_set = 0;
     }
-    if (asked && HeapPointer(items)) {
-        wr32(ctx, items + ITEMS_FLAGS, rd32(ctx, items + ITEMS_FLAGS) | ITEMS_FLAG_OPEN);
-        item_open_set = items;
+    if (open_items != 0) {
+        wr32(ctx, open_items + ITEMS_FLAGS, rd32(ctx, open_items + ITEMS_FLAGS) | ITEMS_FLAG_OPEN);
+        item_open_set = open_items;
+        if (modern) {
+            modern_input_hunter = hunter;
+            modern_input_items = open_items;
+        }
+    }
+}
+
+u32 ModernSelectionItems(RCtx* ctx, u32 hunter) {
+    if (!modern_item_input_ready || modern_item_legacy || hunter == 0 || hunter != modern_input_hunter ||
+        !HeapPointer(hunter) || !HeapPointer(modern_input_items) ||
+        rd8(ctx, QUEST_HUD + HUD_STATE) != HUD_HUNTING || GameMenuOpen(ctx)) return 0;
+    const u32 items = rd32(ctx, hunter + HUNTER_ITEMS);
+    return items == modern_input_items ? items : 0;
+}
+
+// 0x00b1cda0 USA / 0x00b1cdf0 EUR: copy and filter the hunter's gameplay inputs.
+// Temporarily hide only the selection byte from this routine, not from the HUD.
+void ModernHunterInputCopy(RCtx* ctx, RFunc original) {
+    const u32 hunter = ctx->r[0];
+    const u32 items = ModernSelectionItems(ctx, hunter);
+    if (items == 0 || rd8(ctx, items + ITEMS_SELECTION) != 1) {
+        original(ctx);
+        return;
+    }
+    wr8(ctx, items + ITEMS_SELECTION, 0);
+    original(ctx);
+    if (rd32(ctx, hunter + HUNTER_ITEMS) == items && rd8(ctx, items + ITEMS_SELECTION) == 0) {
+        wr8(ctx, items + ITEMS_SELECTION, 1);
+    }
+}
+
+// 0x00b15394 USA / 0x00b153e4 EUR: the original item-bar handler. Its A/Y action
+// bits still turn the bar when expansion was requested by touch or D-pad. Only
+// for our D-pad-owned bar, mask these bits during the handler, then restore them
+// for the rest of the hunter's update. The original handler still opens/closes
+// the bar, plays its sounds and checks the game's restrictions.
+void ModernHunterItemSelection(RCtx* ctx, RFunc original) {
+    const u32 hunter = ctx->r[0];
+    const u32 items = ModernSelectionItems(ctx, hunter);
+    const u32 state = items ? rd32(ctx, hunter + HUNTER_STATE) : 0;
+    if (!HeapPointer(state)) {
+        original(ctx);
+        return;
+    }
+    const u32 saved = rd32(ctx, state + STATE_ITEM_COMMANDS) & LEGACY_ITEM_SCROLL;
+    if (saved != 0) {
+        wr32(ctx, state + STATE_ITEM_COMMANDS, rd32(ctx, state + STATE_ITEM_COMMANDS) & ~LEGACY_ITEM_SCROLL);
+    }
+    original(ctx);
+    if (saved != 0 && rd32(ctx, hunter + HUNTER_STATE) == state) {
+        wr32(ctx, state + STATE_ITEM_COMMANDS,
+             (rd32(ctx, state + STATE_ITEM_COMMANDS) & ~LEGACY_ITEM_SCROLL) | saved);
+    }
+    if (rd32(ctx, hunter + HUNTER_ITEMS) != items ||
+        (!modern_item_open.load(std::memory_order_relaxed) && rd8(ctx, items + ITEMS_SELECTION) == 0)) {
+        ClearModernInputOwner();
     }
 }
 
@@ -2638,7 +2718,7 @@ void ItemBarStep(RCtx* ctx) {
     s64 modern = modern_item_step.load(std::memory_order_relaxed);
     const s64 now = SteadyNs();
     if (modern != 0 && (now - (modern > 0 ? modern : -modern) > ITEM_STEP_KEEP ||
-                        !modern_item_open.load(std::memory_order_relaxed) ||
+                        !modern_item_open.load(std::memory_order_relaxed) || modern_item_legacy ||
                         rd8(ctx, QUEST_HUD + HUD_STATE) != HUD_HUNTING)) {
         modern_item_step.compare_exchange_strong(modern, 0, std::memory_order_relaxed);
         modern = 0;
@@ -3945,6 +4025,8 @@ constexpr Hook HOOKS[] = {
     {0x0028f2f0, "PanelManager::touchAllowed", PanelTouchAllowed},
     {0x00288f4c, "PanelManager::isTapped", PanelIsTapped},
     {0x00694c98, "sMhPad::update", MhPadUpdate},
+    {0x00b1cda0, "ModernTweaks::hunterInputCopy", ModernHunterInputCopy},
+    {0x00b15394, "ModernTweaks::hunterItemSelection", ModernHunterItemSelection},
     {0x00bfcfd8, "sMhCamera::turnByInput", CameraTurnByInput},
     {0x00b7c010, "QuestFlow::startQuest", StartQuest},
     {0x0065c18c, "aQuest::playing", QuestPlaying},
@@ -4025,6 +4107,10 @@ std::vector<std::string> Install(const RCodeInfo& info) {
     // a new boot (Azahar can start the game again in the same process): nothing carries over
     // from the last one, whose emulated clock and game objects are gone
     frames = 0;
+    modern_item_input_ready = false;
+    modern_item_legacy = false;
+    ClearModernInputOwner();
+    item_open_set = 0;
     dlc_installed = -1, dlc_flags_phase = 0, dlc_flags_backup.clear(), dlc_flags_failed = false, dlc_flags_set = 0;
     supply_flight_seen = 0, supply_taken = 0, supply_taken_ns = 0;
     owner_regions.clear();
@@ -4195,6 +4281,7 @@ std::vector<std::string> Install(const RCodeInfo& info) {
     }
     missing_hook_points = 0;
     panel_touch_allowed_return = PANEL_TOUCH_ALLOWED_RETURN;
+    bool modern_copy_hook = false, modern_select_hook = false;
     for (const Hook& hook : HOOKS) {
         const u32 addr = HookAddress(info, hook);
         if (!info.set_hook(addr, hook.fn)) {
@@ -4203,8 +4290,16 @@ std::vector<std::string> Install(const RCodeInfo& info) {
             ++missing_hook_points;
         } else if (hook.addr == PANEL_PROCESS_TOUCH.Usa()) {
             panel_touch_allowed_return = addr + (PANEL_TOUCH_ALLOWED_RETURN - PANEL_PROCESS_TOUCH);
+        } else if (hook.fn == ModernHunterInputCopy) {
+            modern_copy_hook = addr == 0x00b1cda0 || addr == 0x00b1cdf0;
+        } else if (hook.fn == ModernHunterItemSelection) {
+            modern_select_hook = addr == 0x00b15394 || addr == 0x00b153e4;
         }
     }
+    modern_item_input_ready = modern_copy_hook && modern_select_hook;
+    log.push_back(modern_item_input_ready
+        ? "Modern Tweaks: item input hooks ready"
+        : "Modern Tweaks: expanded D-pad bar unavailable (missing or unsupported hooks); collapsed scrolling only");
     if (info.title_id != 0 && info.hook_names && info.hook_count > 0 &&
         HookAddress(info, HOOKS[0]) != HOOKS[0].addr) {
         log.push_back(fmt::format("hook points found by name: game {:016X}", info.title_id));
