@@ -1503,7 +1503,6 @@ int main(int argc, char* argv[]) {
         if (modern_settings_version != app_settings_version()) {
             modern_settings_version = app_settings_version();
             modern_dpad_items = app_setting_bool("ModernTweaks", "DpadItems", false);
-            Port::Hooks::SetModernItemBarMode(modern_dpad_items);
             Logf("Modern Tweaks: D-pad item scrolling %s", modern_dpad_items ? "on" : "off");
         }
         constexpr u32 item_directions = mh4n::kPadLeft | mh4n::kPadRight;
@@ -1523,11 +1522,6 @@ int main(int argc, char* argv[]) {
                              (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
             }
         }
-        // Give normal face-button actions priority over the synthetic item-selection mode.
-        // Release our open request before publishing the buttons to the game. A new D-pad
-        // press can reopen the bar; the physical L and touch requests are not altered.
-        constexpr u32 face_buttons = mh4n::kPadA | mh4n::kPadB | mh4n::kPadX | mh4n::kPadY;
-        if ((pad.buttons | ui.buttons) & face_buttons) can_scroll = false;
         const u64 item_now = SDL_GetTicks();
         bool item_step = false;
         if (can_scroll) {

@@ -106,8 +106,7 @@ int TargetCamMonster();
 void ScrollItemBar(int steps);
 /// The app's finger held on the item bar: the bar open, its neighbours shown, as while L is held (without L). Any thread.
 void HoldItemBarOpen(bool open);
-// Modern D-pad's independent HUD mode, open request and one coalesced step, safe from the app thread.
-void SetModernItemBarMode(bool enabled);
+// Modern D-pad's independent open request and one coalesced step, safe from the app thread.
 void SetModernItemBarOpen(bool open);
 void ScrollModernItemBar(int direction);
 
