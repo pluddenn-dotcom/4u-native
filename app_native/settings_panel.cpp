@@ -3493,10 +3493,17 @@ void reset_controls_touch_63() { s.draft.move_hud = defaults().move_hud; }
 MENU_ENTRY("controls/touch", 63, rows_controls_touch_63, reset_controls_touch_63);
 // Controls > Controller (a controller's, controls.h: read as soon as they are saved)
 void rows_controls_pad_10(std::vector<Row>& r) {
-    add_choice(r, "pad.face", "Face buttons", s.draft.face, {tr("Position"), tr("Label")}, [](int v) { s.draft.face = v; },
+    const bool locked = controls_modern_face_locked();
+    add_choice(r, "pad.face", "Face buttons", locked ? 1 : s.draft.face, {tr("Position"), tr("Label")}, [](int v) { s.draft.face = v; },
                "FaceButtons");
+    if (locked) {
+        r.back().enabled = false;
+        r.back().value = say("Label (Modern Controls)", "Etiqueta (Modern Controls)");
+        r.back().help = say("Modern Controls requires Label. Your saved preference will return when the code mod is off and the game restarts.",
+                            "Modern Controls requiere Etiqueta. Tu preferencia guardada vuelve al desactivar el mod de código y reiniciar.");
+    }
 }
-void reset_controls_pad_10() { s.draft.face = defaults().face; }
+void reset_controls_pad_10() { if (!controls_modern_face_locked()) s.draft.face = defaults().face; }
 MENU_ENTRY("controls/pad", 10, rows_controls_pad_10, reset_controls_pad_10);
 void rows_controls_pad_20(std::vector<Row>& r) {
     if (!controls_real_pad()) return;  // (playing with a controller: Buttons on the screen's combined buttons alone)

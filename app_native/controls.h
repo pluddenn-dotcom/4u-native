@@ -77,6 +77,9 @@ bool controls_last_input_pad();
 // The game's A is the bottom face button of the controller in use (Label, on an Xbox or a PlayStation layout): the
 // settings' confirm and back follow it.
 bool controls_a_is_south();
+// Session override, set before controls_init; does not change the player's saved FaceButtons preference.
+void controls_set_modern_face_lock(bool on);
+bool controls_modern_face_locked();
 // The controller the game reads (0: none).
 SDL_JoystickID controls_active_pad();
 // Aiming with the gyro ([Controls] GyroAim): each turn of the loop, whether a bow or a bowgun aims now (touch.cpp); the

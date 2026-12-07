@@ -5,6 +5,7 @@ on:
     branches:
       - feature/modern-controls
       - feature/shared-image-tiling
+      - feature/modern-tweaks
   workflow_dispatch:
 
 permissions:

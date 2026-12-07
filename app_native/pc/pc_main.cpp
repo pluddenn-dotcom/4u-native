@@ -1150,6 +1150,12 @@ int main(int argc, char* argv[]) {
     {
         const auto mods = mh4n::mods::Enabled(mh4n::mods::Folder(user), content_title_of(game));
         code_mod = std::any_of(mods.begin(), mods.end(), [](const mh4n::mods::Mod& m) { return m.code; });
+        // Only the known combined controls patch, not a glyph-only or other code mod.
+        const bool modern_controls = std::any_of(mods.begin(), mods.end(), [](const mh4n::mods::Mod& m) {
+            return m.code && m.name == "Modern_Tweaks_v0.1_TEST";
+        });
+        controls_set_modern_face_lock(modern_controls);
+        if (modern_controls) Logf("Modern Tweaks: Modern Controls active; face buttons locked to Label");
         const std::string start = Env("MH4U_TOUCH_START");
         if (start == "hidden" || start == "shown") {
             ui_set_bottom_default(start == "shown");
@@ -1481,11 +1487,37 @@ int main(int argc, char* argv[]) {
         return true;
     };
     int town_touch_last = -1, town_touch_x = 0, town_touch_y = 0;
+    u32 modern_dpad_last = 0;
+    unsigned modern_settings_version = ~0u;
+    bool modern_dpad_items = false;
     auto send_input = [&] {
         const UiInput ui = ui_take_input();
         const ControlsInput pad = controls_input(ScriptClock(shown_game_frame));
         mh4n::InputState in;
-        in.buttons = pad.buttons | ui.buttons;
+        // Optional host-only item scrolling. Track edges even when inactive, so a held direction
+        // does not become a fresh item step on entering a hunt or enabling the option.
+        if (modern_settings_version != app_settings_version()) {
+            modern_settings_version = app_settings_version();
+            modern_dpad_items = app_setting_bool("ModernTweaks", "DpadItems", false);
+            Logf("Modern Tweaks: D-pad item scrolling %s", modern_dpad_items ? "on" : "off");
+        }
+        constexpr u32 item_directions = mh4n::kPadLeft | mh4n::kPadRight;
+        const u32 dpad = pad.buttons & item_directions;
+        const u32 pressed = dpad & ~modern_dpad_last;
+        modern_dpad_last = dpad;
+        u32 game_buttons = pad.buttons;
+        if (modern_dpad_items && !ui_settings_open() && !touch_editor_holds() && !pc_help_open()) {
+            const auto state = Port::Hooks::CurrentGameState();
+            if (state.place == Port::Hooks::GameState::PLACE_QUEST && state.menu == 0 &&
+                state.front_end != 1 && state.item_bar_shown == 1) {
+                game_buttons &= ~item_directions;
+                if (dpad != item_directions) {
+                    if (pressed & mh4n::kPadLeft) Port::Hooks::ScrollItemBar(-1);
+                    if (pressed & mh4n::kPadRight) Port::Hooks::ScrollItemBar(1);
+                }
+            }
+        }
+        in.buttons = game_buttons | ui.buttons;
         const bool ui_circle = ui.circle_x != 0 || ui.circle_y != 0, ui_cstick = ui.cstick_x != 0 || ui.cstick_y != 0;
         in.circle_x = ui_circle ? ui.circle_x : pad.circle_x;
         in.circle_y = ui_circle ? ui.circle_y : pad.circle_y;

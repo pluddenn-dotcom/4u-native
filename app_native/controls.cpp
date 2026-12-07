@@ -74,6 +74,7 @@ struct Settings {
 };
 Settings g_set;
 unsigned g_set_version = ~0u;
+bool g_modern_face_lock = false;  // the running Modern Controls code mod requires Label
 
 struct Pad {
     SDL_Gamepad* pad = nullptr;
@@ -105,7 +106,7 @@ void read_settings() {
     if (app_settings_version() == g_set_version) return;
     g_set_version = app_settings_version();
     Settings s;
-    s.label = !SDL_strcasecmp(app_setting("Controls", "FaceButtons", "position").c_str(), "label");
+    s.label = g_modern_face_lock || !SDL_strcasecmp(app_setting("Controls", "FaceButtons", "position").c_str(), "label");
     s.cstick = !SDL_strcasecmp(app_setting("Controls", "RightStick", "camera").c_str(), "cstick");
     s.speed = std::clamp(app_setting_int("Controls", "StickSpeed", 100), 25, 300) / 100.0f;
     s.invert_x = app_setting_bool("Controls", "InvertX", false);
@@ -1474,6 +1475,12 @@ bool controls_gyro(bool aiming, float* right_deg, float* up_deg) {
 SDL_JoystickID controls_active_pad() {
     return g_active;
 }
+
+void controls_set_modern_face_lock(bool on) {
+    g_modern_face_lock = on;
+    g_set_version = ~0u;
+}
+bool controls_modern_face_locked() { return g_modern_face_lock; }
 
 bool controls_a_is_south() {
     Pad* p = find_pad(g_active);

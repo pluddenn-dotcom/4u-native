@@ -16,6 +16,7 @@ void pc_draft_load(PcDraft& d) {
     d.gpu = app_setting("Graphics", "Gpu");
     d.shared_tiling = app_setting("Graphics", "SharedImageTiling", "auto");
     if (d.shared_tiling != "linear" && d.shared_tiling != "optimal") d.shared_tiling = "auto";
+    d.modern_dpad_items = app_setting_bool("ModernTweaks", "DpadItems", false);
     d.hdr = app_setting_bool("Colour", "HDR", false);
     d.hdr_brightness = std::clamp(app_setting_int("Colour", "HDRBrightness", 0), -100, 100);
     d.hdr_highlights = std::clamp(app_setting_int("Colour", "HDRHighlights", 0), -100, 100);
@@ -33,6 +34,7 @@ void pc_draft_save(const PcDraft& d, const PcDraft& o) {
     app_setting_set("Graphics", "PcStats", kStats[std::clamp(d.stats, 0, 2)]);
     app_setting_set("Graphics", "Gpu", d.gpu);
     if (d.shared_tiling != o.shared_tiling) app_setting_set("Graphics", "SharedImageTiling", d.shared_tiling);
+    if (d.modern_dpad_items != o.modern_dpad_items) app_setting_set("ModernTweaks", "DpadItems", d.modern_dpad_items ? "on" : "off");
     app_setting_set("Colour", "HDR", d.hdr ? "on" : "off");
     app_setting_set_int("Colour", "HDRBrightness", d.hdr_brightness);
     app_setting_set_int("Colour", "HDRHighlights", d.hdr_highlights);
@@ -245,3 +247,18 @@ void pc_rows_shared_tiling(std::vector<Row>& r) {
 }
 void pc_reset_shared_tiling() { s.draft.pc.shared_tiling = "auto"; }
 MENU_ENTRY("graphics/advanced", 31, pc_rows_shared_tiling, pc_reset_shared_tiling);
+
+// The optional native features of Modern Tweaks; code patches remain on the Mods page.
+MENU_PAGE("gameplay/modern_tweaks", "Modern Tweaks", "gameplay", 95);
+void pc_rows_modern_tweaks(std::vector<Row>& r) {
+    note(r, "modern.controls.status", controls_modern_face_locked()
+         ? en_es("Modern Controls IPS active. Face buttons are locked to Label for this session.",
+                 "IPS Modern Controls activo. Botones frontales fijados a Etiqueta en esta sesión.")
+         : en_es("Modern Controls IPS not detected. Native tweaks can be used independently.",
+                 "IPS Modern Controls no detectado. Los ajustes nativos son independientes."));
+    add_bool(r, "modern.dpad_items", en_es("D-pad item scrolling", "Objetos con la cruceta"), &s.draft.pc.modern_dpad_items);
+    r.back().help = en_es("In a hunt with the item bar visible, press left or right on the D-pad to select the previous or next item without holding L. Menus and towns keep their original controls. Off by default.",
+                          "En una misión con la barra de objetos visible, pulsa izquierda o derecha para elegir el objeto anterior o siguiente sin mantener L. Menús y pueblos conservan sus controles. Desactivado por defecto.");
+}
+void pc_reset_modern_tweaks() { s.draft.pc.modern_dpad_items = false; }
+MENU_ENTRY("gameplay/modern_tweaks", 10, pc_rows_modern_tweaks, pc_reset_modern_tweaks);
