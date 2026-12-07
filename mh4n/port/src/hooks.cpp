@@ -1373,6 +1373,10 @@ const float* HudGroupAnchor(u32 hash) {
 }
 
 bool hud_in_quest = false;  // (UpdateGameState: the area on top is a quest's, not yet at its rewards: HUD_GROUPS' size)
+std::atomic<bool> modern_item_mode{false};  // SetModernItemBarMode: hide the redundant overhead item display
+// EUR v1.1.0 trace: this object appears only with the selection presentation, during D-pad or L scrolling.
+// Keep the regular item bar (1833E2C8), name and quantity, and all other world markers.
+constexpr u32 MODERN_ITEM_OVERHEAD = 0x29C19462;
 
 /// The top screen's picture in HUD pixels: wide_render's width, else the console's 400.
 float PictureRows() {
@@ -1427,6 +1431,11 @@ void LayoutObjectConstants(RCtx* ctx, RFunc original) {
         return;
     }
     if (screen != 0) {
+        return;
+    }
+    if (hud_in_quest && modern_item_mode.load(std::memory_order_relaxed) && hash == MODERN_ITEM_OVERHEAD) {
+        // Use the existing HUD-hide mechanism, only for this candidate object on the top screen.
+        WriteF32(ctx, constants + 4, ReadF32(ctx, constants + 4) + 2000.0f);
         return;
     }
     if (options.hud_probe != 0 && hash == options.hud_probe) {
@@ -4316,6 +4325,10 @@ void TapTargetCamera() {
 
 void HoldItemBarOpen(bool open) {
     item_open_asked = open;
+}
+
+void SetModernItemBarMode(bool enabled) {
+    modern_item_mode.store(enabled, std::memory_order_relaxed);
 }
 
 void SetModernItemBarOpen(bool open) {
