@@ -1488,6 +1488,10 @@ int main(int argc, char* argv[]) {
     };
     int town_touch_last = -1, town_touch_x = 0, town_touch_y = 0;
     u32 modern_dpad_last = 0;
+    u32 modern_repeat_dir = 0;
+    u64 modern_repeat_at = 0, modern_bar_until = 0;
+    bool modern_bar_open = false;
+    constexpr u64 modern_repeat_delay = 300, modern_repeat_interval = 100, modern_bar_linger = 750;
     unsigned modern_settings_version = ~0u;
     bool modern_dpad_items = false;
     auto send_input = [&] {
@@ -1507,19 +1511,44 @@ int main(int argc, char* argv[]) {
         const u32 pressed = dpad & ~modern_dpad_last;
         modern_dpad_last = dpad;
         u32 game_buttons = pad.buttons;
+        bool can_scroll = false;
         if (modern_dpad_items && !ui_settings_open() && !touch_editor_holds() && !pc_help_open()) {
             const auto state = Port::Hooks::CurrentGameState();
             if (state.place == Port::Hooks::GameState::PLACE_QUEST && state.menu == 0 &&
                 state.front_end != 1) {
-                // In normal hunt gameplay the D-pad is reserved for items, even if the bar
-                // is temporarily hidden. Up/down remain available for future native actions.
+                // Reserve all four directions during a hunt; only scroll with the bar visible.
                 game_buttons &= ~camera_directions;
-                if (state.item_bar_shown == 1 && dpad != item_directions) {
-                    if (pressed & mh4n::kPadLeft) Port::Hooks::ScrollItemBar(-1);
-                    if (pressed & mh4n::kPadRight) Port::Hooks::ScrollItemBar(1);
-                }
+                can_scroll = state.item_bar_shown == 1 && !paused_minimized &&
+                             (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
             }
         }
+        const u64 item_now = SDL_GetTicks();
+        bool item_step = false;
+        if (can_scroll) {
+            if (dpad == mh4n::kPadLeft || dpad == mh4n::kPadRight) {
+                if (pressed & dpad) {
+                    modern_repeat_dir = dpad;
+                    modern_repeat_at = item_now + modern_repeat_delay;
+                    item_step = true;
+                } else if (modern_repeat_dir == dpad && item_now >= modern_repeat_at) {
+                    modern_repeat_at = item_now + modern_repeat_interval;
+                    item_step = true;
+                }
+                if (modern_repeat_dir == dpad) modern_bar_until = item_now + modern_bar_linger;
+            } else {
+                modern_repeat_dir = 0;
+                modern_repeat_at = 0;
+            }
+        } else {
+            modern_repeat_dir = 0;
+            modern_repeat_at = modern_bar_until = 0;
+        }
+        const bool want_bar = can_scroll && modern_bar_until > item_now;
+        if (want_bar != modern_bar_open) {
+            Port::Hooks::SetModernItemBarOpen(want_bar);
+            modern_bar_open = want_bar;
+        }
+        if (item_step) Port::Hooks::ScrollModernItemBar(dpad == mh4n::kPadLeft ? -1 : 1);
         in.buttons = game_buttons | ui.buttons;
         const bool ui_circle = ui.circle_x != 0 || ui.circle_y != 0, ui_cstick = ui.cstick_x != 0 || ui.cstick_y != 0;
         in.circle_x = ui_circle ? ui.circle_x : pad.circle_x;

@@ -257,8 +257,8 @@ void pc_rows_modern_tweaks(std::vector<Row>& r) {
          : en_es("Modern Controls IPS not detected. Native tweaks can be used independently.",
                  "IPS Modern Controls no detectado. Los ajustes nativos son independientes."));
     add_bool(r, "modern.dpad_items", en_es("D-pad item scrolling", "Objetos con la cruceta"), &s.draft.pc.modern_dpad_items);
-    r.back().help = en_es("During a hunt, the D-pad no longer turns the camera. With the item bar visible, left and right select the previous or next item without holding L. Up and down are reserved. Menus and towns keep their original controls. Off by default.",
-                          "Durante una misión, la cruceta ya no gira la cámara. Con la barra de objetos visible, izquierda y derecha eligen el objeto anterior o siguiente sin mantener L. Arriba y abajo quedan reservados. Menús y pueblos conservan sus controles. Desactivado por defecto.");
+    r.back().help = en_es("During a hunt, the D-pad no longer turns the camera. Tap left or right to select an item or hold to scroll repeatedly without L. The item bar expands while scrolling and collapses after a short delay. Up and down are reserved. Menus and towns are unchanged. Off by default.",
+                          "Durante una misión, la cruceta ya no gira la cámara. Pulsa izquierda o derecha para elegir un objeto o mantenlo para desplazarte sin L. La barra se amplía al desplazarse y se contrae poco después. Arriba y abajo quedan reservados. Menús y pueblos no cambian. Desactivado por defecto.");
 }
 void pc_reset_modern_tweaks() { s.draft.pc.modern_dpad_items = false; }
 MENU_ENTRY("gameplay/modern_tweaks", 10, pc_rows_modern_tweaks, pc_reset_modern_tweaks);

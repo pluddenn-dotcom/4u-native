@@ -2574,6 +2574,9 @@ constexpr u32 STATE_MODE = 0x371;           // u8 of the hunter's state object: 
 constexpr u32 STATE_MODE_ACTION = 0x372;    //   u16 0x1a here, close the bar; 0 with 0x78 or 0x79 too
 constexpr s64 ITEM_STEP_KEEP = 600'000'000; // ns a step the hunter can't take now waits (a swing, a roll)
 std::atomic<int> item_steps_asked{0};       // ScrollItemBar: steps not taken yet, > 0 to the right
+// One pending modern D-pad step, encoded as a signed steady-clock timestamp (positive = right).
+// Repeats replace, rather than accumulate, a pending step during an action that blocks selection.
+std::atomic<s64> modern_item_step{0};
 std::atomic<s64> item_steps_at{0};          // steady ns of the last
 int item_test_steps = 0;                    // the item_step option (tests)
 
@@ -2597,11 +2600,14 @@ bool ItemSelectAllowed(RCtx* ctx, u32 hunter) {
 // before the player's, for as long as the app's finger holds the bar.
 constexpr u32 ITEMS_FLAGS = 0xec;
 constexpr u32 ITEMS_FLAG_OPEN = 0x100000;
-std::atomic<bool> item_open_asked{false};   // HoldItemBarOpen
+std::atomic<bool> item_open_asked{false};   // HoldItemBarOpen (touch)
+std::atomic<bool> modern_item_open{false}; // SetModernItemBarOpen (independent of touch)
 u32 item_open_set = 0;                      // the item info whose bit the hooks set, 0 none
 
 void ItemBarHold(RCtx* ctx) {
-    const bool asked = item_open_asked.load(std::memory_order_relaxed);
+    const bool asked = item_open_asked.load(std::memory_order_relaxed) ||
+                       (modern_item_open.load(std::memory_order_relaxed) &&
+                        rd8(ctx, QUEST_HUD + HUD_STATE) == HUD_HUNTING && !GameMenuOpen(ctx));
     if (!asked && item_open_set == 0) {
         return;
     }
@@ -2629,10 +2635,18 @@ void ItemBarStep(RCtx* ctx) {
         item_test_steps = 0;
     }
     const int asked = item_steps_asked.load(std::memory_order_relaxed);
-    if (asked == 0) {
+    s64 modern = modern_item_step.load(std::memory_order_relaxed);
+    const s64 now = SteadyNs();
+    if (modern != 0 && (now - (modern > 0 ? modern : -modern) > ITEM_STEP_KEEP ||
+                        !modern_item_open.load(std::memory_order_relaxed) ||
+                        rd8(ctx, QUEST_HUD + HUD_STATE) != HUD_HUNTING)) {
+        modern_item_step.compare_exchange_strong(modern, 0, std::memory_order_relaxed);
+        modern = 0;
+    }
+    if (asked == 0 && modern == 0) {
         return;
     }
-    const bool old = SteadyNs() - item_steps_at.load(std::memory_order_relaxed) > ITEM_STEP_KEEP;
+    const bool old = now - item_steps_at.load(std::memory_order_relaxed) > ITEM_STEP_KEEP;
     int weapon = -1;
     const u32 hunter = LocalHunter(ctx, &weapon);
     const u32 items = hunter ? rd32(ctx, hunter + HUNTER_ITEMS) : 0;
@@ -2643,8 +2657,14 @@ void ItemBarStep(RCtx* ctx) {
         }
         return;
     }
-    const int dir = asked > 0 ? 1 : -1;
-    item_steps_asked.fetch_sub(dir, std::memory_order_relaxed);
+    int dir;
+    if (asked != 0) {
+        dir = asked > 0 ? 1 : -1;
+        item_steps_asked.fetch_sub(dir, std::memory_order_relaxed);
+    } else {
+        dir = modern > 0 ? 1 : -1;
+        if (!modern_item_step.compare_exchange_strong(modern, 0, std::memory_order_relaxed)) return;
+    }
     const u32 slot = rd16(ctx, items + ITEMS_SLOT);
     // (to the right, A's way: the next slot up, 0x00b31fa4's 0, the turn's bit 1; to the left, Y's: 1, bit 2)
     const u32 next = CallGame(ctx, FN_ITEM_NEXT, {hunter, slot, dir > 0 ? 0u : 1u}) & 0xffff;
@@ -4296,6 +4316,18 @@ void TapTargetCamera() {
 
 void HoldItemBarOpen(bool open) {
     item_open_asked = open;
+}
+
+void SetModernItemBarOpen(bool open) {
+    modern_item_open.store(open, std::memory_order_relaxed);
+    if (!open) modern_item_step.store(0, std::memory_order_relaxed);
+}
+
+void ScrollModernItemBar(int direction) {
+    if (direction != 0 && modern_item_open.load(std::memory_order_relaxed)) {
+        const s64 at = SteadyNs();
+        modern_item_step.store(direction > 0 ? at : -at, std::memory_order_relaxed);
+    }
 }
 
 void ScrollItemBar(int steps) {

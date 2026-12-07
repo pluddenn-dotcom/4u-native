@@ -106,6 +106,9 @@ int TargetCamMonster();
 void ScrollItemBar(int steps);
 /// The app's finger held on the item bar: the bar open, its neighbours shown, as while L is held (without L). Any thread.
 void HoldItemBarOpen(bool open);
+// Modern D-pad's independent open request and one coalesced step, safe from the app thread.
+void SetModernItemBarOpen(bool open);
+void ScrollModernItemBar(int direction);
 
 /// A tap on the target camera (the app's tap on its icon, which the single-screen mod puts on the top screen): what the
 /// touch screen's panel does with a tap (one monster: on and off; two: the first, the second, off). In a hunt, at the
