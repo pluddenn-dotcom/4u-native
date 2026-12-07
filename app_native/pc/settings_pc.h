@@ -13,6 +13,7 @@ struct PcDraft {
     int stats = 0;                     // [Graphics] PcStats: 0 off, 1 basic, 2 full (FpsCounter on with 1 and 2)
     std::string hud_anchor = "whole";  // mh4u.ini's hud_anchor: whole, 16:9, 21:9, 32:9
     std::string gpu;                   // [Graphics] Gpu: "" the renderer's own choice, else a part of a GPU's name
+    std::string shared_tiling = "auto"; // [Graphics] SharedImageTiling: auto, linear, optimal (restart)
     bool hdr = false;                  // [Colour] HDR (pc_hdr.h: a restart)
     int hdr_brightness = 0;            // [Colour] HDRBrightness: -100..100, the paper white 203 nits times 2^(x/100)
     int hdr_highlights = 0;            // [Colour] HDRHighlights: -100..100, the brightest part towards the screen's peak

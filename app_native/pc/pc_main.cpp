@@ -1269,6 +1269,14 @@ int main(int argc, char* argv[]) {
     SetEnv("MH4N_RING_MEMORY", "host", false);
     // the top screen's picture drawn upright by the renderer (its render target is not shared on PC: pc_screens.cpp)
     SetEnv("MH4N_TARGET_SCREENS", "0", false);
+    // The Windows shared-picture memory layout: the environment remains an explicit debugging override.
+    const std::string tiling_override = Env("MH4N_SHARED_TILING");
+    const std::string tiling_setting = app_setting("Graphics", "SharedImageTiling", "auto");
+    const bool tiling_from_settings = tiling_override.empty() && (tiling_setting == "linear" || tiling_setting == "optimal");
+    if (tiling_from_settings) SetEnv("MH4N_SHARED_TILING", tiling_setting);
+    const std::string effective_tiling = Env("MH4N_SHARED_TILING");
+    Logf("shared image tiling requested: %s (%s)", effective_tiling.empty() ? "auto" : effective_tiling.c_str(),
+         tiling_override.empty() ? "settings" : "environment override");
     // the GPU the renderer runs on (Graphics & Audio > Advanced > GPU: a part of its name), and its adapter for the readout
     if (const std::string gpu = app_setting("Graphics", "Gpu"); !gpu.empty()) {
         SetEnv("MH4N_VULKAN_DEVICE", gpu, false);
@@ -2029,6 +2037,8 @@ int main(int argc, char* argv[]) {
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();
+    // Do not turn the saved setting into an inherited override in the new process.
+    if (tiling_from_settings) SetEnv("MH4N_SHARED_TILING", "");
     if (g_restart) Relaunch(g_restart_arg);
     return g_game_status.load();
 }

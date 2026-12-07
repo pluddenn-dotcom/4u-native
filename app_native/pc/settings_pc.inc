@@ -14,6 +14,8 @@ void pc_draft_load(PcDraft& d) {
     d.stats = stats == "full" ? 2 : stats == "basic" ? 1 : stats == "off" ? 0 : app_setting_bool("Graphics", "FpsCounter", false) ? 1 : 0;
     d.hud_anchor = game_option_get("hud_anchor", "whole");
     d.gpu = app_setting("Graphics", "Gpu");
+    d.shared_tiling = app_setting("Graphics", "SharedImageTiling", "auto");
+    if (d.shared_tiling != "linear" && d.shared_tiling != "optimal") d.shared_tiling = "auto";
     d.hdr = app_setting_bool("Colour", "HDR", false);
     d.hdr_brightness = std::clamp(app_setting_int("Colour", "HDRBrightness", 0), -100, 100);
     d.hdr_highlights = std::clamp(app_setting_int("Colour", "HDRHighlights", 0), -100, 100);
@@ -30,6 +32,7 @@ void pc_draft_save(const PcDraft& d, const PcDraft& o) {
     app_setting_set("Graphics", "Upscale", kUpscale[std::clamp(d.upscale, 0, 3)]);
     app_setting_set("Graphics", "PcStats", kStats[std::clamp(d.stats, 0, 2)]);
     app_setting_set("Graphics", "Gpu", d.gpu);
+    if (d.shared_tiling != o.shared_tiling) app_setting_set("Graphics", "SharedImageTiling", d.shared_tiling);
     app_setting_set("Colour", "HDR", d.hdr ? "on" : "off");
     app_setting_set_int("Colour", "HDRBrightness", d.hdr_brightness);
     app_setting_set_int("Colour", "HDRHighlights", d.hdr_highlights);
@@ -226,3 +229,19 @@ void pc_rows_gpu(std::vector<Row>& r) {
 }
 void pc_reset_gpu() { s.draft.pc.gpu.clear(); }
 MENU_ENTRY("graphics/advanced", 30, pc_rows_gpu, pc_reset_gpu);  // (MHGU for PC's place)
+
+// The Windows Vulkan/OpenGL shared pictures: Auto keeps the renderer's existing linear-first policy.
+void pc_rows_shared_tiling(std::vector<Row>& r) {
+    const std::string& mode = s.draft.pc.shared_tiling;
+    const int pick = mode == "linear" ? 1 : mode == "optimal" ? 2 : 0;
+    add_choice(r, "pc.shared_tiling", en_es("Shared image tiling", "Tiling de imágenes compartidas"), pick,
+               {en_es("Auto", "Automático"), en_es("Linear", "Lineal"), en_es("Optimal", "Óptimo")},
+               [](int v) { s.draft.pc.shared_tiling = v == 1 ? "linear" : v == 2 ? "optimal" : "auto"; });
+    r.back().cold = true;
+    r.back().help = en_es("The memory layout of the pictures shared by Vulkan and OpenGL. Auto prefers Linear and falls back to Optimal if unavailable. "
+                          "Choose Optimal or Linear to work around driver issues. If sharing fails, the app uses pixel readback. Takes effect when the game restarts.",
+                          "La disposición en memoria de las imágenes compartidas por Vulkan y OpenGL. Automático prefiere Lineal y usa Óptimo si no está disponible. "
+                          "Elige Óptimo o Lineal para evitar problemas del controlador. Si falla el uso compartido, se leen los píxeles. Se aplica al reiniciar el juego.");
+}
+void pc_reset_shared_tiling() { s.draft.pc.shared_tiling = "auto"; }
+MENU_ENTRY("graphics/advanced", 31, pc_rows_shared_tiling, pc_reset_shared_tiling);

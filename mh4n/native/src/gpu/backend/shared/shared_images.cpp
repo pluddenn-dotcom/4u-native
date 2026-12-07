@@ -153,7 +153,7 @@ std::unique_ptr<SharedImages> SharedImages::Create(const std::shared_ptr<Backend
     };
 #if defined(_WIN32)
     // Windows: an R8G8B8A8 colour target in memory exported as an opaque NT handle, for the PC app's OpenGL. Linear tiling
-    // where the device can draw into it so (MH4N_SHARED_TILING=optimal: optimal tiling): its memory is plain pixels, with
+    // where the device can draw into it so (MH4N_SHARED_TILING=linear or optimal: require that layout): its memory is plain pixels, with
     // no compression or other metadata of the driver's that the GL side, which waits for the picture on the CPU and is
     // told nothing of its layout, could read wrong (optimal tiling on an RX 6800 XT showed black screens now and then)
     if (backend == nullptr) return fail("no backend");
@@ -191,10 +191,12 @@ std::unique_ptr<SharedImages> SharedImages::Create(const std::shared_ptr<Backend
                props.imageFormatProperties.maxExtent.width >= 4096 && props.imageFormatProperties.maxExtent.height >= 4096;
     };
     const char* tiling_env = std::getenv("MH4N_SHARED_TILING");
-    const bool want_optimal = tiling_env != nullptr && std::string(tiling_env) == "optimal";
+    const std::string tiling_mode = tiling_env != nullptr ? tiling_env : "auto";
+    const bool want_optimal = tiling_mode == "optimal";
+    const bool want_linear = tiling_mode == "linear";
     if (!want_optimal && exportable(VK_IMAGE_TILING_LINEAR)) {
         impl->tiling = VK_IMAGE_TILING_LINEAR;
-    } else if (exportable(VK_IMAGE_TILING_OPTIMAL)) {
+    } else if (!want_linear && exportable(VK_IMAGE_TILING_OPTIMAL)) {
         impl->tiling = VK_IMAGE_TILING_OPTIMAL;
     } else {
         return fail("the device cannot export an R8G8B8A8 colour target as an NT handle");
