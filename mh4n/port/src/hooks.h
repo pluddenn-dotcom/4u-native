@@ -107,6 +107,8 @@ void ScrollItemBar(int steps);
 /// The app's finger held on the item bar: the bar open, its neighbours shown, as while L is held (without L). Any thread.
 void HoldItemBarOpen(bool open);
 // Modern D-pad's independent open request and one coalesced step, safe from the app thread.
+// Optional draw-only suppression of the selected-item overhead popup (safe from the app thread).
+void SetHideOverheadItemIcon(bool hide);
 void SetModernItemBarOpen(bool open);
 void ScrollModernItemBar(int direction);
 

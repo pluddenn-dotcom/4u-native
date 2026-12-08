@@ -1423,6 +1423,8 @@ bool WatchingQuestItems();
 void NoteTouchScreenObject(float x, float y);
 void NoteHudObject(int object);                  // the game's state (below)
 float TouchMapShift();
+std::atomic<bool> hide_overhead_item_icon{false};
+bool HideSelectedItemPopup(RCtx* ctx);
 
 /// 0x00ae65a4(object, cDraw): uploads a layout object's translation and colour.
 void LayoutObjectConstants(RCtx* ctx, RFunc original) {
@@ -1454,6 +1456,13 @@ void LayoutObjectConstants(RCtx* ctx, RFunc original) {
         return;
     }
     if (screen != 0) {
+        return;
+    }
+    // ui001_pop is shared by interaction prompts and the selected-item popup.
+    // Only move the draw offscreen while the quest HUD requests the item-selection variant.
+    if (hash == 0x29c19462 && hide_overhead_item_icon.load(std::memory_order_relaxed) &&
+        HideSelectedItemPopup(ctx)) {
+        WriteF32(ctx, constants + 4, ReadF32(ctx, constants + 4) + 2000.0f);
         return;
     }
     if (options.hud_probe != 0 && hash == options.hud_probe) {
@@ -2682,6 +2691,16 @@ bool GameMenuOpen(RCtx* ctx) {
     const u32 control = rd32(ctx, GAME_CONTROL);
     const u8 mode = HeapPointer(control) ? rd8(ctx, control + GAME_CONTROL_MODE) : 0;
     return (mode == 1 || mode == 2) && rd8(ctx, HUD_MENU_PANEL) != 0;
+}
+
+// EUR v1.1.0 live captures: quest HUD +0x44 is 7 in both L and D-pad item selection,
+// 0 when idle, and other values for interactions. Do not alter the popup's shared panes,
+// input state, or interaction record. Unknown mapped addresses leave the original rendering alone.
+bool HideSelectedItemPopup(RCtx* ctx) {
+    if (!QUEST_HUD.Known() || !GAME_CONTROL.Known()) return false;
+    const u32 control = rd32(ctx, GAME_CONTROL);
+    return HeapPointer(control) && rd8(ctx, control + GAME_CONTROL_MODE) == 1 &&
+           rd8(ctx, QUEST_HUD + HUD_STATE) == HUD_HUNTING && rd8(ctx, QUEST_HUD + 0x44) == 7;
 }
 
 // The game's Bow Controls: a byte of its options (option n is the byte sGameControl+0x64+n, as 0x002b02fc reads it; the
@@ -4648,6 +4667,10 @@ void TapTargetCamera() {
 
 void HoldItemBarOpen(bool open) {
     item_open_asked = open;
+}
+
+void SetHideOverheadItemIcon(bool hide) {
+    hide_overhead_item_icon.store(hide, std::memory_order_relaxed);
 }
 
 void SetModernItemBarOpen(bool open) {
