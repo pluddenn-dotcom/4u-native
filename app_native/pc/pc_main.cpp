@@ -1505,6 +1505,8 @@ int main(int argc, char* argv[]) {
         if (modern_settings_version != app_settings_version()) {
             modern_settings_version = app_settings_version();
             modern_dpad_items = app_setting_bool("ModernTweaks", "DpadItems", false);
+            const bool modern_prompts = modern_dpad_items && app_setting_bool("ModernTweaks", "ModernItemPrompts", false);
+            Port::Hooks::SetModernItemPrompts(modern_prompts);
             const bool hide_icon = app_setting_bool("ModernTweaks", "HideOverheadItemIcon", false);
             Port::Hooks::SetHideOverheadItemIcon(hide_icon);
             Logf("Modern Tweaks: hide overhead item icon %s", hide_icon ? "on" : "off");
