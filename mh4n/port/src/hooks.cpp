@@ -849,6 +849,7 @@ void SupplyBoxStep(RCtx* ctx);      // (the supply box without the wait between 
 u32 WideRows();                     // (wide_render's width of the top screen, or 0: below)
 u32 EdgeRows();                     // (the width the HUD's sides go to: below)
 
+std::atomic<bool> modern_item_prompts{false};
 std::atomic<int> test_stall_ms{0};  // (tests: test_stall, the runner's --set)
 
 void Frame(RCtx* ctx, RFunc original) {
@@ -892,6 +893,7 @@ void Frame(RCtx* ctx, RFunc original) {
                                                   WideRows() > TOP_ROWS && !onescreen_no_cut);
         !line.empty())
         LogInfo("{}", line);
+    OneScreen::ModernItemPrompts(ctx, modern_item_prompts.load(std::memory_order_relaxed) && GameFunctionsKnown());
     u32 rewards = 0, rewards_left = 0, rewards_part = 0;
     const bool rewards_held = QolRewardsHold(ctx, &rewards, &rewards_left, &rewards_part);
     DlcFlagsStep(ctx);
@@ -4667,6 +4669,10 @@ void TapTargetCamera() {
 
 void HoldItemBarOpen(bool open) {
     item_open_asked = open;
+}
+
+void SetModernItemPrompts(bool on) {
+    modern_item_prompts.store(on, std::memory_order_relaxed);
 }
 
 void SetHideOverheadItemIcon(bool hide) {
