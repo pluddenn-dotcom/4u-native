@@ -26,6 +26,7 @@
 #include <cstring>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -399,6 +400,12 @@ void ModernItemPrompts(RCtx* ctx, bool on, bool dpad_selection) {
     struct Note { u32 group, data, hash; bool seen; };
     static std::unordered_map<u32, Note> changed;
     static std::unordered_map<u32, Note> glyphs;
+    // Dev pack compatibility: only use the two additional atlas cells when the
+    // launch script has verified the matching directional-glyph texture.
+    static const bool direction_atlas = [] {
+        const char* value = std::getenv("MH4N_MODERN_DIRECTION_GLYPHS");
+        return value != nullptr && std::string_view(value) == "1";
+    }();
     if (!on && changed.empty() && glyphs.empty()) return;
     if (!SMHLAYOUT_INSTANCE.Known() || !GAME_CONTROL.Known() || !FN_PANE_REDRAW.Known()) return;
     const auto heap = [](u32 p) { return p >= 0x08000000 && p < 0x10000000 && !(p & 3); };
@@ -448,14 +455,16 @@ void ModernItemPrompts(RCtx* ctx, bool on, bool dpad_selection) {
                     }
                 }
             }
-            // The common icon atlas has one D-pad glyph at (88,16) in its 256x256
-            // native resolution, used on each side of the expanded bar. Only the two
-            // selection prompts change; ui205_y_button00 (ordinary use item) does not.
+            // The optional direction atlas uses two previously transparent 16x16
+            // cells: left at (112,112), right at (176,128), in native 256x256 units.
+            // Only the two selection prompts change; ui205_y_button00 does not.
             // Keep the original A/Y prompts for the game's legacy L/touch selection.
             if ((name == 0x1066cb38 || name == 0x241f0a24) && rd8(ctx, pane + PANE_KIND) == 0) {
                 const u32 data = rd32(ctx, pane + PANE_DATA);
                 if (heap(data)) {
-                    constexpr u32 dpad_u = 0x3eb00000, dpad_v = 0x3d800000; // .34375, .0625
+                    const bool left = name == 0x1066cb38;
+                    const u32 dpad_u = left ? 0x3ee00000 : 0x3f300000; // .4375 / .6875
+                    const u32 dpad_v = left ? 0x3ee00000 : 0x3f000000; // .4375 / .5
                     constexpr u32 cell = 0x3d800000; // .0625
                     const u32 original_u = name == 0x1066cb38 ? 0x3e900000 : 0x3e200000;
                     const u32 original_v = name == 0x1066cb38 ? cell : 0;
@@ -464,7 +473,7 @@ void ModernItemPrompts(RCtx* ctx, bool on, bool dpad_selection) {
                     auto it = glyphs.find(pane);
                     const bool ours = it != glyphs.end() && it->second.group == group &&
                                       it->second.data == data && it->second.hash == name;
-                    const bool replace = hide && dpad_selection && size_ok;
+                    const bool replace = hide && dpad_selection && size_ok && direction_atlas;
                     if (replace && u == original_u && v == original_v) {
                         glyphs[pane] = Note{group, data, name, true};
                         wr32(ctx, data + 0x30, dpad_u);
