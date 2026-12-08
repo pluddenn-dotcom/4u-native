@@ -12,9 +12,6 @@ namespace Port::OneScreen {
 /// rendered wider than the console's 400 pixels (wide_render), so the menus placed on it are cut to those 400.
 std::string Frame(RCtx* ctx, bool on, bool wide = false);
 
-// Optional item-bar pane visibility, independently of single-screen mode.
-void ModernItemPrompts(RCtx* ctx, bool on);
-
 /// hooks.cpp's nLayout::objectConstants, after the game's, for every object of a layout pass (`screen` as below): the
 /// scissor the object is drawn with, cut to the console's 400 pixels for a group placed on a wider top screen.
 void ObjectScissor(RCtx* ctx, std::uint32_t object, std::uint32_t draw, std::uint32_t screen);

@@ -109,8 +109,6 @@ void HoldItemBarOpen(bool open);
 // Modern D-pad's independent open request and one coalesced step, safe from the app thread.
 // Optional draw-only suppression of the selected-item overhead popup (safe from the app thread).
 void SetHideOverheadItemIcon(bool hide);
-// Modern item-bar visual hints (safe from the app thread).
-void SetModernItemPrompts(bool on);
 void SetModernItemBarOpen(bool open);
 void ScrollModernItemBar(int direction);
 
