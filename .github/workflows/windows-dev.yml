@@ -6,6 +6,7 @@ on:
       - feature/modern-controls
       - feature/shared-image-tiling
       - feature/modern-tweaks
+      - integration/upstream-1.0.2.6
   workflow_dispatch:
 
 permissions:
