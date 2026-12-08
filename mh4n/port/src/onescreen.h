@@ -13,7 +13,7 @@ namespace Port::OneScreen {
 std::string Frame(RCtx* ctx, bool on, bool wide = false);
 
 // Optional item-bar pane visibility, independently of single-screen mode.
-void ModernItemPrompts(RCtx* ctx, bool on);
+void ModernItemPrompts(RCtx* ctx, bool on, bool dpad_selection);
 
 /// hooks.cpp's nLayout::objectConstants, after the game's, for every object of a layout pass (`screen` as below): the
 /// scissor the object is drawn with, cut to the console's 400 pixels for a group placed on a wider top screen.

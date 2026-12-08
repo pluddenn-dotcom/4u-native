@@ -849,6 +849,7 @@ void SupplyBoxStep(RCtx* ctx);      // (the supply box without the wait between 
 u32 WideRows();                     // (wide_render's width of the top screen, or 0: below)
 u32 EdgeRows();                     // (the width the HUD's sides go to: below)
 
+bool ModernItemGlyphs();
 std::atomic<bool> modern_item_prompts{false};
 std::atomic<int> test_stall_ms{0};  // (tests: test_stall, the runner's --set)
 
@@ -893,7 +894,8 @@ void Frame(RCtx* ctx, RFunc original) {
                                                   WideRows() > TOP_ROWS && !onescreen_no_cut);
         !line.empty())
         LogInfo("{}", line);
-    OneScreen::ModernItemPrompts(ctx, modern_item_prompts.load(std::memory_order_relaxed) && GameFunctionsKnown());
+    OneScreen::ModernItemPrompts(ctx, modern_item_prompts.load(std::memory_order_relaxed) && GameFunctionsKnown(),
+                                 ModernItemGlyphs());
     u32 rewards = 0, rewards_left = 0, rewards_part = 0;
     const bool rewards_held = QolRewardsHold(ctx, &rewards, &rewards_left, &rewards_part);
     DlcFlagsStep(ctx);
@@ -2804,6 +2806,10 @@ constexpr u32 SPAD_L_HELD = 0x100;           // sPad's internal held word (not t
 bool modern_item_input_ready = false;        // both hook points must be present
 bool modern_item_legacy = false;
 u32 modern_input_hunter = 0, modern_input_items = 0;
+
+bool ModernItemGlyphs() {
+    return modern_item_input_ready && !modern_item_legacy && modern_input_items != 0;
+}
 
 void ClearModernInputOwner() {
     modern_input_hunter = modern_input_items = 0;

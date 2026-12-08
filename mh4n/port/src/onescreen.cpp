@@ -392,13 +392,14 @@ void Cut(RCtx* ctx, u32 draw, bool cut) {
 
 }  // namespace
 
-// Independently of single-screen placement, hide only ui205's L hint and frame.
+// Independently of single-screen placement, adapt ui205's hints to modern scrolling.
 // The game's own pane visibility and redraw mechanism is also used by HidePanes.
 // Track only bits we actually cleared, and restore only a pane still in the live group.
-void ModernItemPrompts(RCtx* ctx, bool on) {
+void ModernItemPrompts(RCtx* ctx, bool on, bool dpad_selection) {
     struct Note { u32 group, data, hash; bool seen; };
     static std::unordered_map<u32, Note> changed;
-    if (!on && changed.empty()) return;
+    static std::unordered_map<u32, Note> glyphs;
+    if (!on && changed.empty() && glyphs.empty()) return;
     if (!SMHLAYOUT_INSTANCE.Known() || !GAME_CONTROL.Known() || !FN_PANE_REDRAW.Known()) return;
     const auto heap = [](u32 p) { return p >= 0x08000000 && p < 0x10000000 && !(p & 3); };
     const u32 control = rd32(ctx, GAME_CONTROL);
@@ -409,9 +410,11 @@ void ModernItemPrompts(RCtx* ctx, bool on) {
     const u32 count = heap(main) ? rd32(ctx, main + ULAYOUT_GROUP_COUNT) : 0;
     if (!heap(list) || count == 0 || count > 0x2000) {
         changed.clear();
+        glyphs.clear();
         return;
     }
     for (auto& [pane, note] : changed) note.seen = false;
+    for (auto& [pane, note] : glyphs) note.seen = false;
     for (u32 i = 0; i < count; ++i) {
         const u32 group = rd32(ctx, list + 4 * i);
         if (!heap(group) || rd32(ctx, group) != 0x1833e2c8) continue; // ui205 item selection
@@ -445,6 +448,40 @@ void ModernItemPrompts(RCtx* ctx, bool on) {
                     }
                 }
             }
+            // The common icon atlas has one D-pad glyph at (88,16) in its 256x256
+            // native resolution, used on each side of the expanded bar. Only the two
+            // selection prompts change; ui205_y_button00 (ordinary use item) does not.
+            // Keep the original A/Y prompts for the game's legacy L/touch selection.
+            if ((name == 0x1066cb38 || name == 0x241f0a24) && rd8(ctx, pane + PANE_KIND) == 0) {
+                const u32 data = rd32(ctx, pane + PANE_DATA);
+                if (heap(data)) {
+                    constexpr u32 dpad_u = 0x3eb00000, dpad_v = 0x3d800000; // .34375, .0625
+                    constexpr u32 cell = 0x3d800000; // .0625
+                    const u32 original_u = name == 0x1066cb38 ? 0x3e900000 : 0x3e200000;
+                    const u32 original_v = name == 0x1066cb38 ? cell : 0;
+                    const u32 u = rd32(ctx, data + 0x30), v = rd32(ctx, data + 0x34);
+                    const bool size_ok = rd32(ctx, data + 0x38) == cell && rd32(ctx, data + 0x3c) == cell;
+                    auto it = glyphs.find(pane);
+                    const bool ours = it != glyphs.end() && it->second.group == group &&
+                                      it->second.data == data && it->second.hash == name;
+                    const bool replace = hide && dpad_selection && size_ok;
+                    if (replace && u == original_u && v == original_v) {
+                        glyphs[pane] = Note{group, data, name, true};
+                        wr32(ctx, data + 0x30, dpad_u);
+                        wr32(ctx, data + 0x34, dpad_v);
+                        Redraw(ctx, group, pane);
+                    } else if (ours && size_ok && u == dpad_u && v == dpad_v) {
+                        if (replace) {
+                            it->second.seen = true;
+                        } else {
+                            wr32(ctx, data + 0x30, original_u);
+                            wr32(ctx, data + 0x34, original_v);
+                            Redraw(ctx, group, pane);
+                            glyphs.erase(it);
+                        }
+                    }
+                }
+            }
             const u32 child = rd32(ctx, pane + PANE_CHILD);
             if (heap(child) && depth < 16) {
                 stack[depth++] = rd32(ctx, pane + PANE_NEXT);
@@ -457,6 +494,10 @@ void ModernItemPrompts(RCtx* ctx, bool on) {
     }
     for (auto it = changed.begin(); it != changed.end();) {
         if (!it->second.seen) it = changed.erase(it);
+        else ++it;
+    }
+    for (auto it = glyphs.begin(); it != glyphs.end();) {
+        if (!it->second.seen) it = glyphs.erase(it);
         else ++it;
     }
 }
