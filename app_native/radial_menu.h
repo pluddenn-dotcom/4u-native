@@ -57,7 +57,7 @@ inline bool Update(bool allowed,bool l,float sx,float sy,int wheel_delta,const P
         Fill(g);
     }
     if(open && !l) {
-        if(armed && selected>=0 && ids[wheel][selected] && counts[wheel][selected]>0)
+        if(armed && selected>=0 && magnitude>.25f && ids[wheel][selected] && counts[wheel][selected]>0)
             Port::Hooks::RequestRadialItemSelection(static_cast<std::uint16_t>(ids[wheel][selected]),g.frame);
         open=false; selected=-1; armed=false; wait_neutral=magnitude>.25f;
         return true;

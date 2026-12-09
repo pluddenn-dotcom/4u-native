@@ -58,6 +58,7 @@ struct ControlsInput {
     // Raw, dead-zone-adjusted right-stick direction, before the camera's speed/curve/inversion.
     float radial_x = 0, radial_y = 0;
     bool radial_l = false;  // physical L1 only, not a remapped R3
+    bool radial_pad = false; // cancel on controller disconnect or input capture
     float cam_yaw = 0, cam_pitch = 0;  // degrees to turn the camera by (Port::Hooks::AddCameraTurn), this turn's
 };
 

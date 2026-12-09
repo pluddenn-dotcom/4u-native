@@ -1384,6 +1384,7 @@ ControlsInput controls_input(std::uint32_t game_frame) {
     out.circle_x = units(left.x), out.circle_y = units(left.y);
     out.radial_x = right.x;
     out.radial_y = right.y;
+    out.radial_pad = pad != nullptr;
     out.radial_l = pad && (out.buttons & mh4n::kPadL) &&
                    SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
     // the right stick: the port's camera turn while the game's camera takes it (a smooth turn by the tilt, with or

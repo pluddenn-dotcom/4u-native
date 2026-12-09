@@ -836,6 +836,7 @@ void WideTransfer(RCtx* ctx);
 void UpdateQuestOverlay(RCtx* ctx);
 void UpdateGameState(RCtx* ctx);
 void ItemBarStep(RCtx* ctx);
+void RadialSelectStep(RCtx* ctx);
 void TraceFilters();
 void EffectsApply(RCtx* ctx);
 void GrassApply(RCtx* ctx);
@@ -2789,43 +2790,7 @@ void ReadRadialPouch(RCtx* ctx, u32 hunter, GameState& s) {
     s.radial_pouch_valid = true;
 }
 
-void RadialSelectStep(RCtx* ctx) {
-    const u64 request = radial_item_request.exchange(0, std::memory_order_relaxed);
-    if (!request || !radial_menu_enabled.load(std::memory_order_relaxed) || !GameFunctionsKnown() ||
-        !FN_ITEM_NEXT.Known() || !FN_IS_LOCAL.Known() ||
-        rd8(ctx, QUEST_HUD + HUD_STATE) != HUD_HUNTING || GameMenuOpen(ctx)) return;
-    const u32 frame = rd32(ctx, FRAMES_SUBMITTED);
-    if (frame - static_cast<u32>(request >> 32) > 30) return;
-    const u16 id = static_cast<u16>(request);
-    int weapon = -1;
-    const u32 hunter = LocalHunter(ctx, &weapon);
-    const u32 items = hunter ? rd32(ctx, hunter + HUNTER_ITEMS) : 0;
-    const u32 state = hunter ? rd32(ctx, hunter + HUNTER_STATE) : 0;
-    if (!HeapPointer(items) || !HeapPointer(state) || !ItemSelectAllowed(ctx, hunter)) return;
-    if (item_bar_drawn_at == 0 || frames - item_bar_drawn_at > ITEM_BAR_FRAMES ||
-        modern_item_legacy || rd8(ctx, items + ITEMS_SELECTION) != 0) return;
-    // Follow the game's own item-bar cycle, not arbitrary pouch records (ammo,
-    // crafting materials and inaccessible items may be present in the snapshot).
-    const u32 start = rd16(ctx, items + ITEMS_SLOT);
-    if (start >= RADIAL_POUCH_SLOTS) return;
-    u32 slot = start;
-    for (int i = 0; i < RADIAL_POUCH_SLOTS; ++i) {
-        if (rd16(ctx, state + RADIAL_ITEM_ID + 4 * slot) == id) {
-            const u16 count = rd16(ctx, state + RADIAL_ITEM_COUNT + 4 * slot);
-            if (count && count < 0x8000) {
-                if (slot != start) {
-                    wr16(ctx, items + ITEMS_SLOT, static_cast<u16>(slot));
-                    wr8(ctx, items + ITEMS_TURN, static_cast<u8>(rd8(ctx, items + ITEMS_TURN) | 2));
-                    if (const u32 sound = rd32(ctx, SOUND_MANAGER)) CallGame(ctx, FN_PLAY_SOUND, {sound, SOUND_ITEM_TURN});
-                }
-                LogInfo("radial menu: selected item {} (slot {})", id, slot);
-                return;
-            }
-        }
-        slot = CallGame(ctx, FN_ITEM_NEXT, {hunter, slot, 0u}) & 0xffff;
-        if (slot >= RADIAL_POUCH_SLOTS || slot == start) break;
-    }
-}
+
 std::atomic<s64> item_steps_at{0};          // steady ns of the last
 int item_test_steps = 0;                    // the item_step option (tests)
 
@@ -2961,6 +2926,44 @@ void ModernHunterItemSelection(RCtx* ctx, RFunc original) {
 }
 
 /// Once a frame (Frame, after the original): one step of the item bar the app asked for, if the hunter can take it.
+void RadialSelectStep(RCtx* ctx) {
+    const u64 request = radial_item_request.exchange(0, std::memory_order_relaxed);
+    if (!request || !radial_menu_enabled.load(std::memory_order_relaxed) || !GameFunctionsKnown() ||
+        !FN_ITEM_NEXT.Known() || !FN_IS_LOCAL.Known() ||
+        rd8(ctx, QUEST_HUD + HUD_STATE) != HUD_HUNTING || GameMenuOpen(ctx)) return;
+    const u32 frame = rd32(ctx, FRAMES_SUBMITTED);
+    if (frame - static_cast<u32>(request >> 32) > 30) return;
+    const u16 id = static_cast<u16>(request);
+    int weapon = -1;
+    const u32 hunter = LocalHunter(ctx, &weapon);
+    const u32 items = hunter ? rd32(ctx, hunter + HUNTER_ITEMS) : 0;
+    const u32 state = hunter ? rd32(ctx, hunter + HUNTER_STATE) : 0;
+    if (!HeapPointer(items) || !HeapPointer(state) || !ItemSelectAllowed(ctx, hunter)) return;
+    if (item_bar_drawn_at == 0 || frames - item_bar_drawn_at > ITEM_BAR_FRAMES ||
+        modern_item_legacy || rd8(ctx, items + ITEMS_SELECTION) != 0) return;
+    // Follow the game's own item-bar cycle, not arbitrary pouch records (ammo,
+    // crafting materials and inaccessible items may be present in the snapshot).
+    const u32 start = rd16(ctx, items + ITEMS_SLOT);
+    if (start >= RADIAL_POUCH_SLOTS) return;
+    u32 slot = start;
+    for (int i = 0; i < RADIAL_POUCH_SLOTS; ++i) {
+        if (rd16(ctx, state + RADIAL_ITEM_ID + 4 * slot) == id) {
+            const u16 count = rd16(ctx, state + RADIAL_ITEM_COUNT + 4 * slot);
+            if (count && count < 0x8000) {
+                if (slot != start) {
+                    wr16(ctx, items + ITEMS_SLOT, static_cast<u16>(slot));
+                    wr8(ctx, items + ITEMS_TURN, static_cast<u8>(rd8(ctx, items + ITEMS_TURN) | 2));
+                    if (const u32 sound = rd32(ctx, SOUND_MANAGER)) CallGame(ctx, FN_PLAY_SOUND, {sound, SOUND_ITEM_TURN});
+                }
+                LogInfo("radial menu: selected item {} (slot {})", id, slot);
+                return;
+            }
+        }
+        slot = CallGame(ctx, FN_ITEM_NEXT, {hunter, slot, 0u}) & 0xffff;
+        if (slot >= RADIAL_POUCH_SLOTS || slot == start) break;
+    }
+}
+
 void ItemBarStep(RCtx* ctx) {
     if (item_test_steps != 0) {
         item_steps_asked += item_test_steps;

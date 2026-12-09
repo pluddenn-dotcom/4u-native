@@ -1526,8 +1526,8 @@ int main(int argc, char* argv[]) {
         const u32 pages = pad.buttons & (mh4n::kPadUp | mh4n::kPadDown);
         const u32 page_edge = pages & ~radial_page_last;
         radial_page_last = pages;
-        const auto radial_state = Port::Hooks::CurrentGameState();
-        const bool radial_allowed = radial_state.place == Port::Hooks::GameState::PLACE_QUEST &&
+        const auto radial_state = RadialMenu::enabled ? Port::Hooks::CurrentGameState() : Port::Hooks::GameState{};
+        const bool radial_allowed = pad.radial_pad && radial_state.place == Port::Hooks::GameState::PLACE_QUEST &&
             radial_state.menu == 0 && radial_state.item_bar_shown == 1 && radial_state.front_end != 1 &&
             !ui_settings_open() && !touch_editor_holds() && !pc_help_open() && !paused_minimized &&
             (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
