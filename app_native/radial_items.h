@@ -1,5 +1,5 @@
 // PC-only inventory radial. Game memory is read/selected on the emulation thread;
-// the main thread uses a bounded, ordinary Y button pulse after a matching snapshot.
+// the main thread uses a bounded, mapped item-use pulse after a matching snapshot.
 #pragma once
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -15,6 +15,8 @@ namespace RadialItems {
 using State=Port::Hooks::GameState;
 inline constexpr int Pages=4, Sectors=8;
 inline constexpr float Pi=3.14159265358979323846f;
+// A light deliberate flick, with hysteresis to ignore neutral jitter.
+inline constexpr float FlickSelect=.40f, FlickNeutral=.30f;
 inline bool focused=false,active=false,capture=false,camera_block=false;
 inline bool armed=false,was_down=false,stick_armed=false,draining=false;
 inline bool prev_left=false,prev_right=false,prev_r3=false,prev_l3=false,edited=false;
@@ -57,10 +59,13 @@ inline std::string name(const State& g,int id){
     std::string n=Port::Hooks::RadialItemName(g.pouch_language,id);
     return n.empty()?"Item "+std::to_string(id):n;
 }
-inline void cancel(){
+inline void clear_activation(){
     if(request) Port::Hooks::CancelRadialSelection(request);
-    active=false; selected=-1; request=0; pending_id=0; request_until=pulse_until=0;
-    use_button=false; armed=false;
+    request=0; pending_id=0; request_until=pulse_until=0; use_button=false;
+}
+inline void cancel(){
+    clear_activation();
+    active=false; selected=-1; armed=false; stick_armed=false; edited=false;
 }
 inline bool special_button_owned(SDL_Gamepad* pad,SDL_JoystickID id){
     return focused && enabled() && pad && ((owner==id && (active||capture||draining)) ||
@@ -79,7 +84,7 @@ inline void assign(int i,int id){
     wheel[i]=static_cast<std::uint16_t>(id);
     app_setting_set_int("RadialItems",key(i).c_str(),id);
     app_settings_save();
-    edited=true; // editing must never also use an item on release
+    edited=true; // editing must never also use an item on stick return
 }
 inline void update(SDL_Gamepad* pad,SDL_JoystickID id,bool allowed){
     const auto now=SDL_GetTicks();
@@ -107,17 +112,19 @@ inline void update(SDL_Gamepad* pad,SDL_JoystickID id,bool allowed){
         if(mag<.28f) draining=false;
         camera_block=capture||draining; was_down=down; return;
     }
-    if((request||pulse_until) && (down || g.weapon_drawn!=0)){
-        cancel(); capture=true;
+    // L1 can remain held throughout selection and activation. A new L1 press
+    // after closing the wheel, however, must not inherit a pending command.
+    if((request||pulse_until) && (g.weapon_drawn!=0 || (!active && down && !was_down))){
+        clear_activation(); capture=true;
     }
     if(request){
         capture=true;
-        if(now>=request_until){cancel();}
+        if(now>=request_until){clear_activation();}
         else if(g.radial_ack==request){
             request=0;
             if(g.radial_ack_ok && g.selected_item==pending_id && count(g,pending_id)>0){
                 pulse_until=now+95; pulse_frame=g.frame;
-            }else cancel();
+            }else clear_activation();
         }
     }
     if(pulse_until){
@@ -129,32 +136,44 @@ inline void update(SDL_Gamepad* pad,SDL_JoystickID id,bool allowed){
     }
     if(!down) armed=true;
     if(!active && !request && !pulse_until && down && !was_down && armed && !capture){
-        active=true;selected=-1;armed=false;edited=false;stick_armed=mag<.28f;
+        active=true;selected=-1;armed=false;edited=false;stick_armed=mag<=FlickNeutral;
         area=Port::Hooks::MapLayoutSeen();opened_frame=g.frame;fill(g);
     }
     if(active){
         capture=true;
-        if(down && (left_edge!=right_edge)){
-            page=(page+(right_edge?1:Pages-1))%Pages;
-            selected=-1;stick_armed=mag<.28f;
-        }
-        if(mag<.28f){stick_armed=true;selected=-1;}
-        else if(stick_armed && mag>=.52f)
-            selected=(int(std::floor(std::atan2(x,y)/(Pi/4.f)+.5f))+8)%8;
-        if(down && selected>=0){
-            if(assign_edge && g.selected_item>0) assign(page*Sectors+selected,g.selected_item);
-            else if(clear_edge) assign(page*Sectors+selected,0);
-        }
         if(!down){
-            if(!edited && selected>=0 && stick_armed && same(g) && g.weapon_drawn==0){
-                const auto item=wheel[page*Sectors+selected];
-                if(count(g,item)>0){
-                    pending_id=item;
-                    request=Port::Hooks::RequestRadialSelection(item,g.frame);
-                    request_until=now+200;
-                }
+            // L1 release closes the wheel. An unfinished flick is cancelled;
+            // an already committed flick can finish its bounded native pulse.
+            active=false;selected=-1;edited=false;stick_armed=false;
+            draining=mag>FlickNeutral;
+        }else{
+            if(left_edge!=right_edge){
+                page=(page+(right_edge?1:Pages-1))%Pages;
+                selected=-1;edited=false;stick_armed=mag<=FlickNeutral;
             }
-            active=false;selected=-1;draining=mag>=.28f;
+            if(mag>=FlickSelect && stick_armed && !edited){
+                selected=(int(std::floor(std::atan2(x,y)/(Pi/4.f)+.5f))+8)%8;
+            }
+            if(selected>=0 && mag>FlickNeutral){
+                if(assign_edge && g.selected_item>0) assign(page*Sectors+selected,g.selected_item);
+                else if(clear_edge) assign(page*Sectors+selected,0);
+            }
+            if(mag<=FlickNeutral){
+                // Returning to centre commits exactly one completed flick.
+                // Holding an angle never consumes repeatedly. No delayed queue
+                // if another item command is already pending.
+                if(selected>=0 && stick_armed && !edited && !request && !pulse_until &&
+                   same(g) && g.weapon_drawn==0){
+                    const auto item=wheel[page*Sectors+selected];
+                    if(count(g,item)>0){
+                        pending_id=item;
+                        request=Port::Hooks::RequestRadialSelection(item,g.frame);
+                        request_until=now+200;
+                        if(!request) pending_id=0;
+                    }
+                }
+                selected=-1;edited=false;stick_armed=true;
+            }
         }
     }
     if(request||pulse_until||(down&&!active)) capture=true;
@@ -199,7 +218,7 @@ inline void draw_overlay(int w,int h){
     const auto id=selected>=0?wheel[page*Sectors+selected]:0;
     centred(dl,font,r*.115f,ImVec2(c.x,c.y+r*.04f),r, id&&count(g,id)?Amber:Cream,
             selected>=0?name(g,id):"Choose item");
-    const std::string action=edited?"Shortcut saved":g.weapon_drawn!=0?"Sheathe first":id&&count(g,id)?"Release L1 to use":"Centre to cancel";
+    const std::string action=edited?"Shortcut saved":request||pulse_until?"Using item...":g.weapon_drawn!=0?"Sheathe first":id&&count(g,id)?"Return stick to use":"Flick stick to use";
     centred(dl,font,r*.085f,ImVec2(c.x,c.y+r*.18f),r, Cream,action);
     centred(dl,font,r*.086f,ImVec2(c.x,c.y+r*1.34f),r*3, Cream,"D-pad left/right: page   |   R3: assign selected item   |   L3: clear");
 }
