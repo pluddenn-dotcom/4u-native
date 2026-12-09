@@ -19,7 +19,13 @@ inline constexpr float Pi=3.14159265358979323846f;
 inline constexpr float FlickSelect=.40f, FlickNeutral=.30f;
 inline bool focused=false,active=false,capture=false,camera_block=false;
 inline bool armed=false,was_down=false,stick_armed=false,draining=false;
-inline bool prev_left=false,prev_right=false,prev_r3=false,prev_l3=false,edited=false;
+// Page order is clockwise from Up; preserve existing slot numbering.
+inline constexpr const char* PageNames[Pages]={"UP","RIGHT","DOWN","LEFT"};
+inline constexpr SDL_GamepadButton PageButtons[Pages]={
+    SDL_GAMEPAD_BUTTON_DPAD_UP,SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
+    SDL_GAMEPAD_BUTTON_DPAD_DOWN,SDL_GAMEPAD_BUTTON_DPAD_LEFT};
+inline unsigned prev_dpad=0;
+inline bool prev_r3=false,prev_l3=false,edited=false;
 inline SDL_JoystickID owner=0;
 inline int area=-1,selected=-1,page=0;
 inline std::uint32_t opened_frame=0,request=0,pulse_frame=0;
@@ -90,13 +96,18 @@ inline void update(SDL_Gamepad* pad,SDL_JoystickID id,bool allowed){
     const auto now=SDL_GetTicks();
     const auto g=Port::Hooks::CurrentGameState();
     const bool down=pad && SDL_GetGamepadButton(pad,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
-    const bool left=pad && SDL_GetGamepadButton(pad,SDL_GAMEPAD_BUTTON_DPAD_LEFT);
-    const bool right=pad && SDL_GetGamepadButton(pad,SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    unsigned dpad=0;
+    for(int i=0;i<Pages;++i)
+        if(pad && SDL_GetGamepadButton(pad,PageButtons[i])) dpad|=1u<<i;
+    const unsigned page_edges=dpad & ~prev_dpad;
+    // Ignore simultaneous directions rather than arbitrarily choosing a wheel.
+    int direct_page=-1;
+    for(int i=0;i<Pages;++i)
+        if(page_edges==(1u<<i) && dpad==(1u<<i)) direct_page=i;
     const bool r3=pad && SDL_GetGamepadButton(pad,SDL_GAMEPAD_BUTTON_RIGHT_STICK);
     const bool l3=pad && SDL_GetGamepadButton(pad,SDL_GAMEPAD_BUTTON_LEFT_STICK);
-    const bool left_edge=left&&!prev_left,right_edge=right&&!prev_right;
     const bool assign_edge=r3&&!prev_r3,clear_edge=l3&&!prev_l3;
-    prev_left=left;prev_right=right;prev_r3=r3;prev_l3=l3;
+    prev_dpad=dpad;prev_r3=r3;prev_l3=l3;
     const float x=pad?SDL_GetGamepadAxis(pad,SDL_GAMEPAD_AXIS_RIGHTX)/32768.f:0.f;
     const float y=pad?-SDL_GetGamepadAxis(pad,SDL_GAMEPAD_AXIS_RIGHTY)/32768.f:0.f;
     const float mag=std::hypot(x,y);
@@ -147,8 +158,11 @@ inline void update(SDL_Gamepad* pad,SDL_JoystickID id,bool allowed){
             active=false;selected=-1;edited=false;stick_armed=false;
             draining=mag>FlickNeutral;
         }else{
-            if(left_edge!=right_edge){
-                page=(page+(right_edge?1:Pages-1))%Pages;
+            if(direct_page>=0 && direct_page!=page){
+                page=direct_page;
+                // Switching wheels cancels an unfinished flick. Require neutral
+                // before accepting another tilt, never use a slot on the new page
+                // merely because the stick was already pointing at that angle.
                 selected=-1;edited=false;stick_armed=mag<=FlickNeutral;
             }
             if(mag>=FlickSelect && stick_armed && !edited){
@@ -214,12 +228,20 @@ inline void draw_overlay(int w,int h){
     }
     ImVec2 a(c.x-r*.56f,c.y-r*.27f),b(c.x+r*.56f,c.y+r*.27f);
     plate(dl,a,b,line,false,true);
-    centred(dl,font,r*.105f,ImVec2(c.x,c.y-r*.13f),r, Cream,"ITEMS  "+std::to_string(page+1)+" / 4");
+    centred(dl,font,r*.105f,ImVec2(c.x,c.y-r*.13f),r, Cream,"ITEMS "+std::to_string(page+1)+" / 4  "+PageNames[page]);
     const auto id=selected>=0?wheel[page*Sectors+selected]:0;
     centred(dl,font,r*.115f,ImVec2(c.x,c.y+r*.04f),r, id&&count(g,id)?Amber:Cream,
             selected>=0?name(g,id):"Choose item");
     const std::string action=edited?"Shortcut saved":request||pulse_until?"Using item...":g.weapon_drawn!=0?"Sheathe first":id&&count(g,id)?"Return stick to use":"Flick stick to use";
     centred(dl,font,r*.085f,ImVec2(c.x,c.y+r*.18f),r, Cream,action);
-    centred(dl,font,r*.086f,ImVec2(c.x,c.y+r*1.34f),r*3, Cream,"D-pad left/right: page   |   R3: assign selected item   |   L3: clear");
+    for(int i=0;i<Pages;++i){
+        const float spacing=r*.66f;
+        const ImVec2 p(c.x+(i-1.5f)*spacing,c.y+r*1.34f);
+        const ImVec2 pa(p.x-spacing*.46f,p.y-r*.08f),pb(p.x+spacing*.46f,p.y+r*.08f);
+        plate(dl,pa,pb,std::max(1.f,line*.65f),i==page);
+        centred(dl,font,r*.083f,p,spacing*.85f,i==page?Amber:Cream,
+                std::string(PageNames[i])+" "+std::to_string(i+1));
+    }
+    centred(dl,font,r*.082f,ImVec2(c.x,c.y+r*1.48f),r*3, Cream,"R3: assign selected item   |   L3: clear");
 }
 }
