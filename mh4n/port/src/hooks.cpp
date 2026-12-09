@@ -2771,6 +2771,7 @@ std::atomic<int> item_steps_asked{0};       // ScrollItemBar: steps not taken ye
 // One pending modern D-pad step, encoded as a signed steady-clock timestamp (positive = right).
 // Repeats replace, rather than accumulate, a pending step during an action that blocks selection.
 std::atomic<s64> modern_item_step{0};
+bool modern_item_input_ready = false;        // both hook points must be present
 std::atomic<bool> radial_menu_enabled{false};
 std::atomic<u64> radial_item_request{0};  // snapshot frame in high word, ID and use flag in low word
 constexpr u64 RADIAL_USE = 1u << 16;
@@ -2816,7 +2817,7 @@ void ReadRadialPouch(RCtx* ctx, u32 hunter, GameState& s) {
     s.radial_pouch_valid = true;
     const u32 control = GAME_CONTROL.Known() ? rd32(ctx, GAME_CONTROL) : 0;
     if (HeapPointer(control)) s.radial_language = rd8(ctx, control + 0x11);
-    s.radial_use_available = RadialUseKnown();
+    s.radial_use_available = modern_item_input_ready && RadialUseKnown();
 }
 
 
@@ -2855,7 +2856,6 @@ constexpr u32 ITEMS_SELECTION = 0x588;
 constexpr u32 STATE_ITEM_COMMANDS = 0x3cc;
 constexpr u32 LEGACY_ITEM_SCROLL = 0xc000;   // the two action bits tested by the original handler
 constexpr u32 SPAD_L_HELD = 0x100;           // sPad's internal held word (not the host HID mask)
-bool modern_item_input_ready = false;        // both hook points must be present
 bool modern_item_legacy = false;
 u32 modern_input_hunter = 0, modern_input_items = 0;
 

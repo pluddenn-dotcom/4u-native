@@ -6,6 +6,7 @@
 #include "app_settings.h"
 #include "hooks.h"
 #include "mh4u_ui_style.h"
+#include "imgui_internal.h"  // RegisterUserTexture
 #include "platform/weapon_names.h"
 #include <cstring>
 #include <string>
@@ -34,7 +35,7 @@ inline void ReadSettings() {
     y=std::clamp(app_setting_int("RadialMenu","Y",66),0,100)/100.f;
     for(int w=0;w<4;++w) for(int i=0;i<8;++i) {
         char key[40]; std::snprintf(key,sizeof(key),"Wheel%dSlot%d",w+1,i+1);
-        configured[w][i]=std::clamp(app_setting_int("RadialMenu",key,-1),-1,65535);
+        configured[w][i]=std::clamp(app_setting_int("RadialMenu",key,-1),-1,1935);
     }
     Port::Hooks::SetRadialMenuEnabled(enabled);
 }

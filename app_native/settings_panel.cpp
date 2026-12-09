@@ -33,6 +33,7 @@
 #include "pc_hdr.h"
 #include "settings_pc.h"
 #include "platform/weapon_names.h"
+#include "hooks.h"
 #endif
 #include <strings.h>
 
