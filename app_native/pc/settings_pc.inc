@@ -266,8 +266,8 @@ void pc_rows_modern_tweaks(std::vector<Row>& r) {
                  "IPS Modern Controls activo. Botones frontales fijados a Etiqueta en esta sesión.")
          : en_es("Modern Controls IPS not detected. Native tweaks can be used independently.",
                  "IPS Modern Controls no detectado. Los ajustes nativos son independientes."));
-    add_bool(r, "modern.radial_items", en_es("Radial item shortcuts (experimental)", "Atajos radiales (experimental)"), &s.draft.pc.modern_radial_items);
-    r.back().help = en_es("Hold L1 and point the right stick at a game shortcut. Release L1 to use it or centre the stick to cancel. Uses the two or four configured touch-item shortcuts. Off by default.", "Mantén L1 y apunta el stick derecho a un atajo del juego. Suelta L1 para usarlo o centra el stick para cancelar. Desactivado por defecto.");
+    add_bool(r, "modern.radial_items", en_es("Inventory radial menu (experimental)", "Menú radial de objetos (experimental)"), &s.draft.pc.modern_radial_items);
+    r.back().help = en_es("Hold L1, choose one of eight items with the right stick, and release L1 to use while sheathed. D-pad left/right changes pages; R3 assigns the item currently selected on the original bar; L3 clears the sector. Centre to cancel. Off by default.", "Mantén L1, elige un objeto con el stick derecho y suelta L1 con el arma envainada. Izquierda/derecha cambia de página; R3 asigna el objeto seleccionado; L3 borra el atajo. Desactivado por defecto.");
     add_bool(r, "modern.town_actions", en_es("Modern town actions (experimental)", "Acciones del pueblo modernas (experimental)"), &s.draft.pc.modern_town_actions);
     r.back().help = en_es("In-game-style town list and hidden preparation of the original menus. Keeps the top screen in place. Off by default.", "Nueva lista del pueblo y preparación oculta de los menús originales. Desactivado por defecto.");
     add_bool(r, "modern.dpad_items", en_es("D-pad item scrolling", "Objetos con la cruceta"), &s.draft.pc.modern_dpad_items);

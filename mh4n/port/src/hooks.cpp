@@ -836,6 +836,7 @@ void WideTransfer(RCtx* ctx);
 void UpdateQuestOverlay(RCtx* ctx);
 void UpdateGameState(RCtx* ctx);
 void ItemBarStep(RCtx* ctx);
+void RadialSelectStep(RCtx* ctx);
 void TraceFilters();
 void EffectsApply(RCtx* ctx);
 void GrassApply(RCtx* ctx);
@@ -915,6 +916,7 @@ void Frame(RCtx* ctx, RFunc original) {
     Gather::After(ctx);
     ++frames;
     UpdateQuestOverlay(ctx);
+    RadialSelectStep(ctx);
     UpdateGameState(ctx);
     ItemBarStep(ctx);
     HuntAids::Frame(ctx);  // (monsters on the map, damage numbers: hunt_aids.cpp)
@@ -2903,6 +2905,75 @@ void ModernHunterItemSelection(RCtx* ctx, RFunc original) {
     }
 }
 
+// gather.cpp's STATE_POUCH: 40 pairs of u16 item/count. Only 0..23 are
+// ordinary bar slots; 44 is the explicit (No Item) sentinel, not an array index.
+constexpr u32 RADIAL_STATE_POUCH = 0x236;
+std::atomic<bool> radial_inventory_on{false};
+struct RadialRequest {
+    u32 token=0, frame=0;
+    u16 id=0;
+    s64 at=0;
+};
+std::mutex radial_request_mutex;
+RadialRequest radial_request;
+u32 radial_next_token=0; // under radial_request_mutex
+u32 radial_ack=0;        // emulation thread only
+bool radial_ack_ok=false;
+
+bool RadialPouchSlot(RCtx* ctx, u32 state, u32 slot, u16 id) {
+    return slot < RADIAL_POUCH_SLOTS &&
+           rd16(ctx, state + RADIAL_STATE_POUCH + 4*slot)==id &&
+           rd16(ctx, state + RADIAL_STATE_POUCH + 4*slot+2)!=0;
+}
+
+// Consume at most one short-lived request. Never change a count, call an item-use
+// function by guessed address, or retain an activation across blocked gameplay.
+// The host sends an ordinary Y input only after seeing the matching acknowledgement.
+void RadialSelectStep(RCtx* ctx) {
+    RadialRequest req;
+    {
+        std::lock_guard lock(radial_request_mutex);
+        if (!radial_request.token) return;
+        req=radial_request;
+        radial_request={};
+    }
+    radial_ack=req.token;
+    radial_ack_ok=false;
+    const u32 now=rd32(ctx, FRAMES_SUBMITTED);
+    if (!radial_inventory_on.load() || !GameFunctionsKnown() || !FN_ITEM_NEXT.Known() ||
+        !FN_IS_LOCAL.Known() || !FN_HOLDER_ASK.Known() || !FN_HOLDER_ENDING.Known() ||
+        !req.id || now<req.frame || now-req.frame>8 || SteadyNs()-req.at>180'000'000 ||
+        rd8(ctx, QUEST_HUD + HUD_STATE)!=HUD_HUNTING || GameMenuOpen(ctx) ||
+        modern_item_open.load() || item_open_asked.load()) return;
+    int weapon=-1;
+    const u32 hunter=LocalHunter(ctx,&weapon);
+    const u32 state=hunter?rd32(ctx,hunter+HUNTER_STATE):0;
+    const u32 items=hunter?rd32(ctx,hunter+HUNTER_ITEMS):0;
+    if (!HeapPointer(state) || !HeapPointer(items) || WeaponOut(ctx,hunter)!=0 ||
+        rd8(ctx,items+ITEMS_SELECTION)!=0 || !ItemSelectAllowed(ctx,hunter)) return;
+    const u32 first=rd16(ctx,items+ITEMS_SLOT);
+    u32 slot=first;
+    // The original native selector skips items that are not in the usable bar.
+    // It may return 44. Never interpret that as a pouch entry.
+    for (int i=0;i<45;++i) {
+        if (RadialPouchSlot(ctx,state,slot,req.id)) {
+            if (rd32(ctx,hunter+HUNTER_STATE)!=state || rd32(ctx,hunter+HUNTER_ITEMS)!=items ||
+                !RadialPouchSlot(ctx,state,slot,req.id)) return;
+            if (slot!=first) {
+                wr16(ctx,items+ITEMS_SLOT,static_cast<u16>(slot));
+                wr8(ctx,items+ITEMS_TURN,static_cast<u8>(rd8(ctx,items+ITEMS_TURN)|2));
+            }
+            radial_ack_ok=true;
+            LogInfo("radial: selected item {} at native slot {} (request {})",req.id,slot,req.token);
+            return;
+        }
+        const u32 next=CallGame(ctx,FN_ITEM_NEXT,{hunter,slot,0u})&0xffff;
+        if (next==first || next==slot || next>44) break;
+        slot=next;
+    }
+    LogInfo("radial: item {} is not in the native selectable bar",req.id);
+}
+
 /// Once a frame (Frame, after the original): one step of the item bar the app asked for, if the hunter can take it.
 void ItemBarStep(RCtx* ctx) {
     if (item_test_steps != 0) {
@@ -3524,6 +3595,8 @@ void UpdateGameState(RCtx* ctx) {
     GameState s;
     bool quest_rewards = false;
     s.frame = rd32(ctx, FRAMES_SUBMITTED);
+    s.radial_ack=radial_ack;
+    s.radial_ack_ok=radial_ack_ok;
     const u32 areas = rd32(ctx, SAREA_INSTANCE);
     const u32 count = HeapPointer(areas) ? rd32(ctx, areas + AREA_COUNT) : 0;
     const u32 top = count >= 1 && count <= 8 ? rd32(ctx, areas + AREA_TABLE + 4 * (count - 1)) : 0;
@@ -3582,6 +3655,23 @@ void UpdateGameState(RCtx* ctx) {
             s.bow_type = BowControlsR(ctx) ? 1 : 0;  // (the touch controls' shot and aim: R draws with 1)
             s.weapon_drawn = WeaponOut(ctx, hunter);
             s.action = rd16(ctx, hunter + HUNTER_ACTION);
+            if (radial_inventory_on.load(std::memory_order_relaxed) && GameFunctionsKnown() &&
+                hud==HUD_HUNTING && !rewards && s.menu==0) {
+                const u32 state=rd32(ctx,hunter+HUNTER_STATE), items=rd32(ctx,hunter+HUNTER_ITEMS);
+                if (HeapPointer(state) && HeapPointer(items)) {
+                    s.pouch_valid=true;
+                    const u32 control=rd32(ctx,GAME_CONTROL);
+                    s.pouch_language=HeapPointer(control)?rd8(ctx,control+0x11):-1;
+                    for (int i=0;i<RADIAL_POUCH_SLOTS;++i) {
+                        s.pouch[i].id=rd16(ctx,state+RADIAL_STATE_POUCH+4*i);
+                        s.pouch[i].count=rd16(ctx,state+RADIAL_STATE_POUCH+4*i+2);
+                    }
+                    s.selected_slot=rd16(ctx,items+ITEMS_SLOT);
+                    if (s.selected_slot>=0 && s.selected_slot<RADIAL_POUCH_SLOTS &&
+                        s.pouch[s.selected_slot].count)
+                        s.selected_item=s.pouch[s.selected_slot].id;
+                }
+            }
             if (options.trace_panels) {  // (what tells a window over the hunt: the HUD's state, the hunter's +0x54c)
                 static u32 last = ~0u;
                 const u32 key = hud | rd8(ctx, hunter + 0x54c) << 8 | rd8(ctx, GAME_MENU + 4) << 16 |
@@ -4411,6 +4501,12 @@ std::vector<std::string> Install(const RCodeInfo& info) {
         std::lock_guard lock(game_state_mutex);
         game_state = game_state_logged = GameState{};
     }
+    {
+        std::lock_guard lock(radial_request_mutex);
+        radial_request={};
+    }
+    radial_ack=0;
+    radial_ack_ok=false;
     // local wireless play over network rooms, for any program on recompiled code
     P().InstallNetSync(options.net_sync, options.net_sync_slack, log);
     if (!info.set_hook || info.hook_count == 0) {
@@ -4700,6 +4796,31 @@ void ScrollModernItemBar(int direction) {
         const s64 at = SteadyNs();
         modern_item_step.store(direction > 0 ? at : -at, std::memory_order_relaxed);
     }
+}
+
+void SetRadialInventory(bool enabled) {
+    radial_inventory_on.store(enabled);
+    if (!enabled) {
+        std::lock_guard lock(radial_request_mutex);
+        radial_request={};
+    }
+}
+
+std::uint32_t RequestRadialSelection(std::uint16_t item, std::uint32_t frame) {
+    if (!item || !radial_inventory_on.load()) return 0;
+    std::lock_guard lock(radial_request_mutex);
+    if (++radial_next_token==0) ++radial_next_token;
+    radial_request={radial_next_token,frame,item,SteadyNs()};
+    return radial_next_token;
+}
+
+void CancelRadialSelection(std::uint32_t token) {
+    std::lock_guard lock(radial_request_mutex);
+    if (radial_request.token==token) radial_request={};
+}
+
+std::string RadialItemName(int language, int item) {
+    return WeaponTree::ItemName(language,item);
 }
 
 void ScrollItemBar(int steps) {

@@ -1337,8 +1337,13 @@ ControlsInput controls_input(std::uint32_t game_frame) {
         std::fill(std::begin(g_down_at),std::end(g_down_at),0);
         g_mouse_dx=g_mouse_dy=0;
         g_out_buttons=0;
-        script_input(game_frame,out);
-        return ControlsInput{};
+        // The wheel owns the right stick and buttons, not the hunter's movement.
+        if (RadialItems::focused && RadialItems::active && !open) {
+            Vec left=keys_stick(BIND_MOVE_UP,BIND_MOVE_DOWN,BIND_MOVE_LEFT,BIND_MOVE_RIGHT,bind_held(BIND_WALK));
+            if (pad) left=add(left,stick(pad,SDL_GAMEPAD_AXIS_LEFTX,SDL_GAMEPAD_AXIS_LEFTY));
+            out.circle_x=units(left.x); out.circle_y=units(left.y);
+        }
+        return out;
     }
 #endif
     if (open) {

@@ -410,6 +410,13 @@ void SetNames(std::string (*name)(int language, int type, int id), void (*prepar
     icons_of = icons;
 }
 
+std::string ItemName(int language, int id) {
+    if (language < 0 || id <= 0) return {};
+    if (const auto prepare = prepare_names.load()) prepare(language);
+    if (const auto item = item_of.load()) return item(language, id);
+    return {};
+}
+
 bool Icons(int language, std::vector<std::uint8_t>* rgba, int* cell) {
     const auto icons = icons_of.load();
     return icons != nullptr && icons(language, rgba, cell);

@@ -116,6 +116,14 @@ void SetHideItemBarLHint(bool hide);
 void SetModernItemBarOpen(bool open);
 void ScrollModernItemBar(int direction);
 
+// The radial wheel reads only the ordinary 24 selectable pouch slots. A request
+// selects by item identity on the game thread using the original bar's native traversal.
+constexpr int RADIAL_POUCH_SLOTS = 24;
+void SetRadialInventory(bool enabled);
+std::uint32_t RequestRadialSelection(std::uint16_t item, std::uint32_t frame);
+void CancelRadialSelection(std::uint32_t token);
+std::string RadialItemName(int language, int item);
+
 /// A tap on the target camera (the app's tap on its icon, which the single-screen mod puts on the top screen): what the
 /// touch screen's panel does with a tap (one monster: on and off; two: the first, the second, off). In a hunt, at the
 /// next frame. Any thread.
@@ -162,6 +170,13 @@ struct GameState {
     int touch_items_slot = -1;  // the same panel on the touch screen now whatever quick_items says (the PC's keys tap
     int touch_items_wide = 0;   // its items): its slot while a quest's small panels are up, -1 none; its wide form
     std::uint32_t frame = 0;    // the game's frame counter when this was worked out
+    struct PouchItem { std::uint16_t id = 0, count = 0; };
+    PouchItem pouch[RADIAL_POUCH_SLOTS] = {};
+    bool pouch_valid = false;
+    int pouch_language = -1;
+    int selected_item = 0, selected_slot = -1;
+    std::uint32_t radial_ack = 0;
+    bool radial_ack_ok = false;
     struct HudPart {
         int shown = 0;          // 1 drawn in the last frames
         int seen = 0;           // drawn at least once since the game started

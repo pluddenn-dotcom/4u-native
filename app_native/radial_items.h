@@ -1,144 +1,206 @@
-// PC-only radial shortcut wheel. All state is on the app thread.
-// Uses the game's existing configured shortcut cells and native touch input; no guest memory writes.
+// PC-only inventory radial. Game memory is read/selected on the emulation thread;
+// the main thread uses a bounded, ordinary Y button pulse after a matching snapshot.
 #pragma once
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <string>
 #include "app_settings.h"
 #include "hooks.h"
 #include "hunt_hud_style.h"
-#include "quick_items.h"
-#include "shared_screens.h"
 
 namespace RadialItems {
 using State=Port::Hooks::GameState;
-inline bool focused=false,active=false,capture=false,camera_block=false,ready=false;
-inline bool armed=false,was_down=false,stick_armed=false,draining=false;
-inline SDL_JoystickID owner=0;
-inline int slot=-1,cells=0,area=-1,selected=-1,tap_cell=-1;
-inline std::uint32_t opened_frame=0;
-inline Uint64 tap_until=0;
+inline constexpr int Pages=4, Sectors=8;
 inline constexpr float Pi=3.14159265358979323846f;
+inline bool focused=false,active=false,capture=false,camera_block=false;
+inline bool armed=false,was_down=false,stick_armed=false,draining=false;
+inline bool prev_left=false,prev_right=false,prev_r3=false,prev_l3=false,edited=false;
+inline SDL_JoystickID owner=0;
+inline int area=-1,selected=-1,page=0;
+inline std::uint32_t opened_frame=0,request=0,pulse_frame=0;
+inline std::uint16_t pending_id=0;
+inline Uint64 request_until=0,pulse_until=0;
+inline std::array<int,Pages*Sectors> assignments{};
+inline std::array<std::uint16_t,Pages*Sectors> wheel{};
+inline bool use_button=false;
+
+inline std::string key(int i){return "Slot"+std::to_string(i+1);}
 inline bool enabled(){
     static unsigned version=~0u; static bool value=false;
     if(version!=app_settings_version()){
-        version=app_settings_version(); value=app_setting_bool("ModernTweaks","RadialItems",false);
+        version=app_settings_version();
+        value=app_setting_bool("ModernTweaks","RadialItems",false);
+        Port::Hooks::SetRadialInventory(value);
+        for(int i=0;i<Pages*Sectors;++i)
+            assignments[i]=std::clamp(app_setting_int("RadialItems",key(i).c_str(),-1),-1,65535);
     }
     return value;
 }
 inline bool valid(const State& g){
-    return g.place==State::PLACE_QUEST && g.front_end!=1 && g.menu==0 && g.item_bar_shown==1 &&
-           g.touch_items_slot>=0 && g.touch_items_slot<6 && (!g.touch_items_wide || g.touch_items_slot<3);
+    return g.place==State::PLACE_QUEST && g.front_end!=1 && g.menu==0 &&
+           g.item_bar_shown==1 && g.pouch_valid;
 }
 inline bool same(const State& g){
-    return valid(g) && g.touch_items_slot==slot && (g.touch_items_wide?4:2)==cells &&
-           Port::Hooks::MapLayoutSeen()==area && g.frame>=opened_frame;
+    return valid(g) && Port::Hooks::MapLayoutSeen()==area && g.frame>=opened_frame;
+}
+inline int count(const State& g,int id){
+    if(id<=0) return 0;
+    int n=0;
+    for(const auto& item:g.pouch) if(item.id==id) n+=item.count;
+    return n;
+}
+inline std::string name(const State& g,int id){
+    if(id<=0) return "Empty";
+    std::string n=Port::Hooks::RadialItemName(g.pouch_language,id);
+    return n.empty()?"Item "+std::to_string(id):n;
 }
 inline void cancel(){
-    active=ready=false; selected=tap_cell=-1; tap_until=0; armed=false;
+    if(request) Port::Hooks::CancelRadialSelection(request);
+    active=false; selected=-1; request=0; pending_id=0; request_until=pulse_until=0;
+    use_button=false; armed=false;
 }
 inline bool special_button_owned(SDL_Gamepad* pad,SDL_JoystickID id){
     return focused && enabled() && pad && ((owner==id && (active||capture||draining)) ||
         (SDL_GetGamepadButton(pad,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) && valid(Port::Hooks::CurrentGameState())));
 }
+inline void fill(const State& g){
+    // Defaults follow the ordinary pouch; explicit overrides are persistent item IDs.
+    // A missing assigned ID stays in place, greyed out, across reordering and quests.
+    for(int i=0;i<Pages*Sectors;++i){
+        const int automatic=i<Port::Hooks::RADIAL_POUCH_SLOTS && g.pouch[i].count?g.pouch[i].id:0;
+        wheel[i]=static_cast<std::uint16_t>(assignments[i]<0?automatic:assignments[i]);
+    }
+}
+inline void assign(int i,int id){
+    assignments[i]=id;
+    wheel[i]=static_cast<std::uint16_t>(id);
+    app_setting_set_int("RadialItems",key(i).c_str(),id);
+    app_settings_save();
+    edited=true; // editing must never also use an item on release
+}
 inline void update(SDL_Gamepad* pad,SDL_JoystickID id,bool allowed){
     const auto now=SDL_GetTicks();
     const auto g=Port::Hooks::CurrentGameState();
     const bool down=pad && SDL_GetGamepadButton(pad,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+    const bool left=pad && SDL_GetGamepadButton(pad,SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+    const bool right=pad && SDL_GetGamepadButton(pad,SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    const bool r3=pad && SDL_GetGamepadButton(pad,SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+    const bool l3=pad && SDL_GetGamepadButton(pad,SDL_GAMEPAD_BUTTON_LEFT_STICK);
+    const bool left_edge=left&&!prev_left,right_edge=right&&!prev_right;
+    const bool assign_edge=r3&&!prev_r3,clear_edge=l3&&!prev_l3;
+    prev_left=left;prev_right=right;prev_r3=r3;prev_l3=l3;
     const float x=pad?SDL_GetGamepadAxis(pad,SDL_GAMEPAD_AXIS_RIGHTX)/32768.f:0.f;
     const float y=pad?-SDL_GetGamepadAxis(pad,SDL_GAMEPAD_AXIS_RIGHTY)/32768.f:0.f;
     const float mag=std::hypot(x,y);
-    capture=false;
+    capture=false; use_button=false;
+    const bool feature=enabled();
     if(owner!=id){
-        capture=active||tap_until!=0; cancel(); owner=id; was_down=down; draining=capture;
+        capture=active||request||pulse_until; cancel(); owner=id; was_down=down; draining=capture;
     }
-    const bool usable=focused && allowed && enabled() && pad && valid(g);
-    if(!usable || ((active||tap_until) && !same(g))){
-        const bool owned=active||tap_until!=0;
+    const bool usable=focused && allowed && feature && pad && valid(g);
+    if(!usable || ((active||request||pulse_until) && !same(g))){
+        const bool owned=active||request||pulse_until;
         cancel(); capture=capture||owned; draining=draining||owned;
         if(mag<.28f) draining=false;
         camera_block=capture||draining; was_down=down; return;
     }
-    if(tap_until && now>=tap_until){ tap_until=0; tap_cell=-1; }
-    if(tap_until && down){ cancel(); capture=true; }
+    if((request||pulse_until) && (down || g.weapon_drawn!=0)){
+        cancel(); capture=true;
+    }
+    if(request){
+        capture=true;
+        if(now>=request_until){cancel();}
+        else if(g.radial_ack==request){
+            request=0;
+            if(g.radial_ack_ok && g.selected_item==pending_id && count(g,pending_id)>0){
+                pulse_until=now+95; pulse_frame=g.frame;
+            }else cancel();
+        }
+    }
+    if(pulse_until){
+        capture=true;
+        if(now>=pulse_until || g.frame<pulse_frame || g.frame-pulse_frame>=2 ||
+           g.selected_item!=pending_id || !count(g,pending_id)){
+            pulse_until=0;pending_id=0;
+        }else use_button=true;
+    }
     if(!down) armed=true;
-    if(!active && !tap_until && down && !was_down && armed){
-        active=true; ready=false; selected=-1; armed=false; stick_armed=mag<.28f;
-        slot=g.touch_items_slot; cells=g.touch_items_wide?4:2; area=Port::Hooks::MapLayoutSeen(); opened_frame=g.frame;
+    if(!active && !request && !pulse_until && down && !was_down && armed && !capture){
+        active=true;selected=-1;armed=false;edited=false;stick_armed=mag<.28f;
+        area=Port::Hooks::MapLayoutSeen();opened_frame=g.frame;fill(g);
     }
     if(active){
         capture=true;
-        if(mag<.28f) {stick_armed=true; selected=-1;}
-        else if(stick_armed && mag>=.52f){
-            if(cells==2) selected=std::abs(x)>std::abs(y)?(x<0.f?0:1):-1;
-            else selected=(int(std::floor(std::atan2(x,y)/(Pi/2.f)+.5f))+4)%4;
+        if(down && (left_edge!=right_edge)){
+            page=(page+(right_edge?1:Pages-1))%Pages;
+            selected=-1;stick_armed=mag<.28f;
+        }
+        if(mag<.28f){stick_armed=true;selected=-1;}
+        else if(stick_armed && mag>=.52f)
+            selected=(int(std::floor(std::atan2(x,y)/(Pi/4.f)+.5f))+8)%8;
+        if(down && selected>=0){
+            if(assign_edge && g.selected_item>0) assign(page*Sectors+selected,g.selected_item);
+            else if(clear_edge) assign(page*Sectors+selected,0);
         }
         if(!down){
-            if(ready && selected>=0 && selected<cells && stick_armed && same(g)){
-                tap_cell=selected; tap_until=now+150;
+            if(!edited && selected>=0 && stick_armed && same(g) && g.weapon_drawn==0){
+                const auto item=wheel[page*Sectors+selected];
+                if(count(g,item)>0){
+                    pending_id=item;
+                    request=Port::Hooks::RequestRadialSelection(item,g.frame);
+                    request_until=now+200;
+                }
             }
-            active=ready=false; selected=-1; draining=mag>=.28f;
+            active=false;selected=-1;draining=mag>=.28f;
         }
     }
-    // A held L1 on enabling/entering a hunt must first be released.
-    if(tap_until || (down && !active)) capture=true;
+    if(request||pulse_until||(down&&!active)) capture=true;
     if(mag<.28f) draining=false;
-    camera_block=capture||draining; was_down=down;
+    camera_block=capture||draining;was_down=down;
 }
-inline void bottom_frame(std::uint32_t frame){
-    if(!active) return;
-    const auto g=Port::Hooks::CurrentGameState();
-    ready=same(g) && frame && frame>=opened_frame+2 && g.frame>=frame && g.frame-frame<=45;
-}
-inline int touch(int* tx,int* ty){
-    if(!tap_until) return -1;
-    const auto g=Port::Hooks::CurrentGameState();
-    if(!focused || SDL_GetTicks()>=tap_until || !same(g) || tap_cell<0 || tap_cell>=cells){
-        tap_until=0; tap_cell=-1; return 0;
-    }
-    float crop[4]; quick_items_crop(slot,cells==4,crop);
-    *tx=std::clamp(int((crop[0]+(tap_cell+.5f)/cells*(crop[2]-crop[0]))*320),0,319);
-    *ty=std::clamp(int((crop[1]+crop[3])*.5f*240),0,239);
-    return 1;
-}
-inline float radius(int w,int h){return std::min(w*.17f,h*.18f);}
+inline float radius(int w,int h){return std::min(w*.17f,h*.205f);}
 inline ImVec2 centre(int w,int h){
     float r=radius(w,h);
     return ImVec2(std::clamp(w*.72f,r*1.6f,w-r*1.6f),std::clamp(h*.61f,r*1.6f,h-r*1.6f));
 }
 inline SDL_FRect tile(int w,int h,int i){
-    float r=radius(w,h); ImVec2 c=centre(w,h);
-    float angle=cells==2?(i==0?-Pi/2.f:Pi/2.f):i*Pi/2.f, tw=r*.84f, th=tw*68.f/80.f;
-    return SDL_FRect{c.x+std::sin(angle)*r-tw/2,c.y-std::cos(angle)*r-th/2,tw,th};
+    float r=radius(w,h);ImVec2 c=centre(w,h);
+    const float a=i*Pi/4.f,tw=r*.66f,th=r*.48f;
+    return SDL_FRect{c.x+std::sin(a)*r-tw/2,c.y-std::cos(a)*r-th/2,tw,th};
 }
-inline void draw_tiles(SharedScreenView& view,int w,int h){
-    if(!active||!ready||!view.texture||w<=0||h<=0) return;
-    float crop[4]; quick_items_crop(slot,cells==4,crop);
-    float sw=(crop[2]-crop[0])/cells;
-    for(int i=0;i<cells;++i){
-        const SDL_FRect part{crop[0]+i*sw,crop[1],sw,crop[3]-crop[1]};
-        shared_screens_draw_part(view,part,tile(w,h,i),w,h,255);
-    }
+inline void centred(ImDrawList* dl,ImFont* font,float size,ImVec2 p,float width,ImU32 colour,const std::string& str){
+    ImVec2 m=font->CalcTextSizeA(size,10000.f,0.f,str.c_str());
+    if(m.x>width && m.x>0){size*=width/m.x;m=font->CalcTextSizeA(size,10000.f,0.f,str.c_str());}
+    dl->AddText(font,size,ImVec2(p.x-m.x/2,p.y-m.y/2),colour,str.c_str());
 }
 inline void draw_overlay(int w,int h){
     if(!active||w<=0||h<=0) return;
     using namespace HuntHudStyle;
-    ImDrawList* dl=ImGui::GetBackgroundDrawList(); ImVec2 c=centre(w,h);
-    float r=radius(w,h),line=std::max(1.5f,r*.022f);
-    dl->AddCircle(c,r*.61f,Edge,48,line*3); dl->AddCircle(c,r*.61f,Brass,48,line);
-    for(int i=0;i<cells;++i){
-        SDL_FRect q=tile(w,h,i); ImVec2 a(q.x,q.y),b(q.x+q.w,q.y+q.h);
-        if(!ready) plate(dl,a,b,line,i==selected); else frame(dl,a,b,line,i==selected);
+    const auto g=Port::Hooks::CurrentGameState();
+    ImDrawList* dl=ImGui::GetBackgroundDrawList();ImFont* font=ImGui::GetFont();ImVec2 c=centre(w,h);
+    float r=radius(w,h),line=std::max(1.5f,r*.014f);
+    dl->AddCircle(c,r*.68f,Edge,64,line*3);
+    dl->AddCircle(c,r*.68f,Brass,64,line);
+    for(int i=0;i<Sectors;++i){
+        SDL_FRect q=tile(w,h,i);ImVec2 a(q.x,q.y),b(q.x+q.w,q.y+q.h);
+        const auto id=wheel[page*Sectors+i];const int n=count(g,id);
+        plate(dl,a,b,line,i==selected);
+        const ImU32 colour=n?Cream:IM_COL32(158,147,127,255);
+        centred(dl,font,r*.105f,ImVec2(q.x+q.w/2,q.y+q.h*.39f),q.w*.88f,colour,name(g,id));
+        centred(dl,font,r*.09f,ImVec2(q.x+q.w/2,q.y+q.h*.74f),q.w*.86f,colour,
+                !id?"—":n?"x"+std::to_string(n):"Not carried");
     }
-    ImVec2 a(c.x-r*.49f,c.y-r*.22f),b(c.x+r*.49f,c.y+r*.22f);
+    ImVec2 a(c.x-r*.56f,c.y-r*.27f),b(c.x+r*.56f,c.y+r*.27f);
     plate(dl,a,b,line,false,true);
-    ImFont* font=ImGui::GetFont(); float size=r*.115f;
-    const char* label=!ready?"Preparing...":selected<0?"Item shortcuts":"Release L1";
-    ImVec2 m=font->CalcTextSizeA(size,10000.f,0.f,label);
-    dl->AddText(font,size,ImVec2(c.x-m.x/2,c.y-m.y/2),Cream,label);
-    const char* help="Centre stick to cancel"; float small=r*.09f;
-    ImVec2 hs=font->CalcTextSizeA(small,10000.f,0.f,help);
-    dl->AddText(font,small,ImVec2(c.x-hs.x/2,c.y+r*.29f),Cream,help);
+    centred(dl,font,r*.105f,ImVec2(c.x,c.y-r*.13f),r, Cream,"ITEMS  "+std::to_string(page+1)+" / 4");
+    const auto id=selected>=0?wheel[page*Sectors+selected]:0;
+    centred(dl,font,r*.115f,ImVec2(c.x,c.y+r*.04f),r, id&&count(g,id)?Amber:Cream,
+            selected>=0?name(g,id):"Choose item");
+    const std::string action=edited?"Shortcut saved":g.weapon_drawn!=0?"Sheathe first":id&&count(g,id)?"Release L1 to use":"Centre to cancel";
+    centred(dl,font,r*.085f,ImVec2(c.x,c.y+r*.18f),r, Cream,action);
+    centred(dl,font,r*.086f,ImVec2(c.x,c.y+r*1.34f),r*3, Cream,"D-pad left/right: page   |   R3: assign selected item   |   L3: clear");
 }
 }

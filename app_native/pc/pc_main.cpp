@@ -1579,6 +1579,7 @@ int main(int argc, char* argv[]) {
         }
         if (item_step) Port::Hooks::ScrollModernItemBar(dpad == mh4n::kPadLeft ? -1 : 1);
         in.buttons = game_buttons | ui.buttons;
+        if (RadialItems::use_button) in.buttons |= mh4n::kPadY;
         const bool ui_circle = ui.circle_x != 0 || ui.circle_y != 0, ui_cstick = ui.cstick_x != 0 || ui.cstick_y != 0;
         in.circle_x = ui_circle ? ui.circle_x : pad.circle_x;
         in.circle_y = ui_circle ? ui.circle_y : pad.circle_y;
@@ -1592,8 +1593,7 @@ int main(int argc, char* argv[]) {
         in.buttons |= town_buttons();
         {
             int tx = 0, ty = 0;
-            int t=touching?-1:RadialItems::touch(&tx,&ty);
-            if (t<0 && !touching) t=town_touch(&tx,&ty);
+            int t=touching?-1:town_touch(&tx,&ty);
             if (t!=1 && !touching && !RadialItems::capture && pc_key_touch(&tx,&ty)==1) t=1;  // (a key's tap: the item shortcuts, pc_input.h)
             if (t != town_touch_last || (t == 1 && (tx != town_touch_x || ty != town_touch_y))) {
                 if (auto* rt = g_runtime.load()) {
@@ -1721,7 +1721,7 @@ int main(int argc, char* argv[]) {
                 new_picture = new_top = true;
             }
             const bool want_bottom=bottom_shown || bottom_view.texture==nullptr || quick_items_needs_touch_screen() ||
-                                   RadialItems::active || town_needs_bottom();
+                                   town_needs_bottom();
             if (want_bottom && bottom.game_frame && (bottom.shared || bottom.pixels)) {
                 const auto& last=bottom_tags[(bottom_tag_next+15)%16];
                 if (last.frame!=bottom.game_frame || last.shared.lock()!=bottom.shared || last.pixels.lock()!=bottom.pixels) {
@@ -1748,7 +1748,6 @@ int main(int argc, char* argv[]) {
                 }
             }
             town_set_bottom_frame(bottom_frame);
-            RadialItems::bottom_frame(bottom_frame);
             if (bottom_dirty) new_picture = true, bottom_dirty = false;
         }
         SDL_FRect town_rect{};
@@ -1784,7 +1783,7 @@ int main(int argc, char* argv[]) {
             static bool every_frame = false;
             if (every_read != app_settings_version())
                 every_read = app_settings_version(), every_frame = app_setting_bool("Graphics", "QuickItemsEveryFrame", false);
-            const int mode=(bottom_shown || town_needs_bottom() || RadialItems::active)?0:
+            const int mode=(bottom_shown || town_needs_bottom())?0:
                            quick_items_needs_touch_screen()?(every_frame?0:2):1;
             if (mode == 2 && g_touch_mode.load(std::memory_order_relaxed) != 2) {
                 g_items_hot_until.store(SDL_GetTicks() + 600, std::memory_order_relaxed);
@@ -1936,7 +1935,6 @@ int main(int argc, char* argv[]) {
                     shared_screens_draw(made_view, top, win_w, win_h);
                 }
                 if (layout.bottom_shown) shared_screens_draw(bottom_view, layout.bottom, win_w, win_h, layout.bottom_alpha);
-                RadialItems::draw_tiles(bottom_view,win_w,win_h);
                 if (hdr) pc_hdr_overlay(renderer);
                 ui_frame(win_w, win_h, UiScreens{layout.top_full, layout.bottom, layout.bottom_shown}, true);
                 if (hdr) pc_hdr_present(renderer, pc_display_vsync());
@@ -1972,7 +1970,6 @@ int main(int argc, char* argv[]) {
             shared_screens_draw(bottom_view, layout.bottom, win_w, win_h, layout.bottom_alpha);
         }
         if (!RadialItems::active && g_items_picture.load(std::memory_order_relaxed)) quick_items_draw(bottom_view, win_w, win_h, display.opacity);
-        RadialItems::draw_tiles(bottom_view,win_w,win_h);
         static bool first_picture_told = false;
         if (top_view.texture != nullptr && !first_picture_told) {
             first_picture_told = true;

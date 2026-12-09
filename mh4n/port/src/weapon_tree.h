@@ -57,6 +57,8 @@ void SetNames(std::string (*name)(int language, int type, int id), void (*prepar
 /// weapons, cells 55 to 69 but 64, in weapon_tree_panel.h's WeaponClass order), `cell` pixels a side each, side by side,
 /// RGBA; false while they are being read or with none. Safe from any thread.
 bool Icons(int language, std::vector<std::uint8_t>* rgba, int* cell);
+// Localized item names from the existing RomFS reader, empty until ready.
+std::string ItemName(int language, int id);
 /// hooks.cpp's sMhMain::frame, after the game's frame.
 void Frame(RCtx* ctx);
 
