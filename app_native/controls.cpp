@@ -1298,9 +1298,12 @@ ControlsInput controls_input(std::uint32_t game_frame) {
     Pad* p = find_pad(g_active);
     SDL_Gamepad* pad = p && p->id != padmap_joystick() ? p->pad : nullptr;
 #ifndef __ANDROID__
+    bool returned_to_play=false;
     {  // (a menu, a window or a talk of the game's: the movement keys are the D-pad)
         const Port::Hooks::GameState g = Port::Hooks::CurrentGameState();
         const bool menu = g.menu == 1 && g.front_end != 1;
+        returned_to_play=g_keys_menu && g.menu==0 && g.front_end!=1 &&
+            (g.place==Port::Hooks::GameState::PLACE_TOWN || g.place==Port::Hooks::GameState::PLACE_QUEST);
         if (menu != g_keys_menu) std::fprintf(stderr, "[input] W A S D: %s\n", menu ? "the D-pad (a menu of the game's)" : "moving");
         g_keys_menu = menu;
     }
@@ -1330,6 +1333,14 @@ ControlsInput controls_input(std::uint32_t game_frame) {
     g_was_open = open;
     g_suppress &= held;
 #ifndef __ANDROID__
+    // Modern Controls uses the same face inputs for menu navigation and
+    // gameplay. Do not let a menu's cancel/confirm pulse (kMinPressMs) or a
+    // still-held face button cross the menu -> gameplay boundary.
+    if(g_modern_face_lock && returned_to_play){
+        constexpr u32 face=mh4n::kPadA|mh4n::kPadB|mh4n::kPadX|mh4n::kPadY;
+        g_suppress|=held&face;
+        for(u32 b=face;b;b&=b-1) g_down_at[__builtin_ctz(b)]=0;
+    }
     RadialItems::update(pad,pad?p->id:0,!open && !ui_settings_open() && !typing() && !town_busy() &&
                         !weapon_tree_is_open() && !combo_bits(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER));
     if (RadialItems::capture) {

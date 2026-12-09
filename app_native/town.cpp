@@ -173,7 +173,7 @@ void text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 col, const char
 }
 // the game's window: wine-dark, a black edge, a red rule with a green one inside it top and bottom, gold studs
 void window_plate(ImDrawList* dl, const ImRect& r, float line) {
-    if (g_modern) { HuntHudStyle::plate(dl,r.Min,r.Max,line,false,true); return; }
+    if (g_modern) { HuntHudStyle::window(dl,r.Min,r.Max,line); return; }
     dl->AddRectFilled(ImVec2(r.Min.x + line, r.Min.y + line * 1.5f), ImVec2(r.Max.x + line, r.Max.y + line * 1.5f),
                       IM_COL32(0, 0, 0, 120));
     dl->AddRectFilled(r.Min, r.Max, IM_COL32(50, 25, 24, 242));
@@ -266,10 +266,10 @@ ImFont* title_font() {
 
 // The list, in (a 1) or going (a toward 0): its places for the fingers are the unscaled ones
 void draw_list(ImDrawList* dl, float W, float H, float a, bool pad) {
-    ImFont* font = ImGui::GetFont();
-    ImFont* title = title_font();
+    ImFont* font = g_modern?HuntHudStyle::font():ImGui::GetFont();
+    ImFont* title = g_modern?font:title_font();
     const float line = std::max(2.f, .0042f * H);
-    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(0, 0, 0, (int)(110 * a)));
+    if(!g_modern) dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(0, 0, 0, (int)(110 * a)));
     const int v0 = dl->VtxBuffer.Size;
     const float fs = .05f * H, rh = .105f * H, gap = .018f * H, pw = std::min(W * .8f, .74f * H);
     const float th = .095f * H, hint_h = pad ? .065f * H : 0;
@@ -277,8 +277,14 @@ void draw_list(ImDrawList* dl, float W, float H, float a, bool pad) {
     const ImVec2 p0(std::floor((W - pw) / 2), std::floor((H - ph) / 2));
     g_list_rect = ImRect(p0, ImVec2(p0.x + pw, p0.y + ph));
     window_plate(dl, g_list_rect, line);
-    diamond(dl, ImVec2(p0.x + .05f * H, p0.y + th * .55f), .012f * H, GOLD);
-    text(dl, title, .055f * H, ImVec2(p0.x + .08f * H, p0.y + th * .55f - .033f * H), GLOW, T("Town actions"));
+    if(g_modern){
+        HuntHudStyle::header_pattern(dl,ImVec2(p0.x+line,p0.y+line),
+            ImVec2(p0.x+pw-line,p0.y+th),line);
+        text(dl,title,.055f*H,ImVec2(p0.x+.035f*H,p0.y+th*.55f-.033f*H),HuntHudStyle::Amber,T("Town actions"));
+    }else{
+        diamond(dl, ImVec2(p0.x + .05f * H, p0.y + th * .55f), .012f * H, GOLD);
+        text(dl, title, .055f * H, ImVec2(p0.x + .08f * H, p0.y + th * .55f - .033f * H), GLOW, T("Town actions"));
+    }
     // the close plate (X) in the corner
     const float xs = .066f * H, xr = p0.x + pw - .03f * H;
     g_x_rect = ImRect(ImVec2(xr - xs, p0.y + th * .55f - xs / 2), ImVec2(xr, p0.y + th * .55f + xs / 2));
@@ -286,14 +292,22 @@ void draw_list(ImDrawList* dl, float W, float H, float a, bool pad) {
     cross(dl, g_x_rect.GetCenter(), xs * .2f, g_x_held ? BRIGHT : INK, std::max(2.f, xs * .085f));
     float y = p0.y + th + gap;
     for (int i = 0; i < A_COUNT; ++i) {
-        ImRect r(ImVec2(p0.x + .035f * H, y), ImVec2(p0.x + pw - .035f * H, y + rh));
+        const float margin=g_modern?line*2:.035f*H;
+        ImRect r(ImVec2(p0.x + margin, y), ImVec2(p0.x + pw - margin, y + rh));
         g_rows[i] = r;
         const bool pressed = g_mode == LIST && g_finger_on && g_finger_row == i && r.Contains(g_finger_p);
         const bool lit = pad ? i == g_sel : pressed;  // (touch: lit while pressed; a controller: its cursor)
         row_plate(dl, r, line, lit, pressed);
-        action_icon(dl, i, ImVec2(r.Min.x + .062f * H, r.GetCenter().y), .03f * H, lit ? GLOW : GOLD);
-        text(dl, font, fs, ImVec2(r.Min.x + .115f * H, r.GetCenter().y - fs * .55f), lit ? BRIGHT : INK, T(SPOTS[i].name));
-        if (pad && lit) glyph(dl, font, ImVec2(r.Max.x - .05f * H, r.GetCenter().y), .05f * H, SettingsIcons::A);
+        if(g_modern){
+            text(dl,font,fs*1.12f,ImVec2(r.Min.x+.035f*H,r.GetCenter().y-fs*.60f),HuntHudStyle::Cream,T(SPOTS[i].name));
+            const float x=r.Max.x-.033f*H,cy=r.GetCenter().y,d=.012f*H;
+            dl->AddTriangleFilled(ImVec2(x-d,cy-d),ImVec2(x-d,cy+d),ImVec2(x+d,cy),
+                lit?IM_COL32(131,91,5,255):IM_COL32(22,7,3,255));
+        }else{
+            action_icon(dl, i, ImVec2(r.Min.x + .062f * H, r.GetCenter().y), .03f * H, lit ? GLOW : GOLD);
+            text(dl, font, fs, ImVec2(r.Min.x + .115f * H, r.GetCenter().y - fs * .55f), lit ? BRIGHT : INK, T(SPOTS[i].name));
+            if (pad && lit) glyph(dl, font, ImVec2(r.Max.x - .05f * H, r.GetCenter().y), .05f * H, SettingsIcons::A);
+        }
         y += rh + gap;
     }
     if (pad) {  // (a controller's: A chooses, B closes)
@@ -310,27 +324,38 @@ void draw_list(ImDrawList* dl, float W, float H, float a, bool pad) {
 
 // The large touch screen's frame, title, Back and cursor (the screen itself is android_main.cpp's, under this)
 void draw_view(ImDrawList* dl, float W, float H, float a, bool pad) {
-    ImFont* font = ImGui::GetFont();
-    ImFont* title = title_font();
+    ImFont* font = g_modern?HuntHudStyle::font():ImGui::GetFont();
+    ImFont* title = g_modern?font:title_font();
     const float line = std::max(2.f, .0042f * H);
     const ImRect v = view_rect(W, H);
     const bool live = is_view(g_mode);
     const int act = live ? g_action : g_out_action;
     const int v0 = dl->VtxBuffer.Size;
     const ImRect fr(ImVec2(v.Min.x - line * 2, v.Min.y - line * 2), ImVec2(v.Max.x + line * 2, v.Max.y + line * 2));
-    dl->AddRect(fr.Min, fr.Max, IM_COL32(0, 0, 0, 255), 0, line * 2.5f);
-    dl->AddRect(ImVec2(fr.Min.x - line, fr.Min.y - line), ImVec2(fr.Max.x + line, fr.Max.y + line), BRONZE, 0, line);
-    dl->AddRect(ImVec2(fr.Min.x - line * 2, fr.Min.y - line * 2), ImVec2(fr.Max.x + line * 2, fr.Max.y + line * 2), GOLD, 0,
-                std::max(1.f, line * .6f));
-    for (ImVec2 c : {fr.Min, ImVec2(fr.Max.x, fr.Min.y), ImVec2(fr.Min.x, fr.Max.y), fr.Max}) diamond(dl, c, line * 2.6f, GOLD);
+    if(g_modern){
+        // Border only: the game's real panel texture is already drawn underneath.
+        dl->AddRect(fr.Min,fr.Max,HuntHudStyle::Edge,0,line*3);
+        dl->AddRect(fr.Min,fr.Max,HuntHudStyle::Brass,0,line*.7f);
+    }else{
+        dl->AddRect(fr.Min, fr.Max, IM_COL32(0, 0, 0, 255), 0, line * 2.5f);
+        dl->AddRect(ImVec2(fr.Min.x - line, fr.Min.y - line), ImVec2(fr.Max.x + line, fr.Max.y + line), BRONZE, 0, line);
+        dl->AddRect(ImVec2(fr.Min.x - line * 2, fr.Min.y - line * 2), ImVec2(fr.Max.x + line * 2, fr.Max.y + line * 2), GOLD, 0,
+                    std::max(1.f, line * .6f));
+        for (ImVec2 c : {fr.Min, ImVec2(fr.Max.x, fr.Min.y), ImVec2(fr.Min.x, fr.Max.y), fr.Max}) diamond(dl, c, line * 2.6f, GOLD);
+    }
     {  // the title: above the screen's left, in the band under the FPS counter's (which ends by 6.5% of the height)
         const char* t = T(SPOTS[act].name);
         const float fs = .04f * H, th = .062f * H;
         const float tw = title->CalcTextSizeA(fs, FLT_MAX, 0, t).x + .11f * H;
         const ImRect tr(ImVec2(v.Min.x, .075f * H), ImVec2(v.Min.x + tw, .075f * H + th));
-        window_plate(dl, tr, std::max(1.5f, line * .7f));
-        action_icon(dl, act, ImVec2(tr.Min.x + .04f * H, tr.GetCenter().y), .019f * H, GOLD);
-        text(dl, title, fs, ImVec2(tr.Min.x + .075f * H, tr.GetCenter().y - fs * .6f), GLOW, t);
+        if(g_modern){
+            HuntHudStyle::header_pattern(dl,tr.Min,tr.Max,std::max(1.5f,line*.7f));
+            text(dl,title,fs,ImVec2(tr.Min.x+.035f*H,tr.GetCenter().y-fs*.6f),HuntHudStyle::Amber,t);
+        }else{
+            window_plate(dl, tr, std::max(1.5f, line * .7f));
+            action_icon(dl, act, ImVec2(tr.Min.x + .04f * H, tr.GetCenter().y), .019f * H, GOLD);
+            text(dl, title, fs, ImVec2(tr.Min.x + .075f * H, tr.GetCenter().y - fs * .6f), GLOW, t);
+        }
     }
     {  // Back (B to the game's menu; the panel: closed): beside the screen at the bottom right, else under it
         const char* label = T(g_mode == VIEW_PANEL ? "Close" : "Back");

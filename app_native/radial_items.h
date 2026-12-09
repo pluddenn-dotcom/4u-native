@@ -213,7 +213,7 @@ inline void draw_overlay(int w,int h){
     if(!active||w<=0||h<=0) return;
     using namespace HuntHudStyle;
     const auto g=Port::Hooks::CurrentGameState();
-    ImDrawList* dl=ImGui::GetBackgroundDrawList();ImFont* font=ImGui::GetFont();ImVec2 c=centre(w,h);
+    ImDrawList* dl=ImGui::GetBackgroundDrawList();ImFont* font=HuntHudStyle::font();ImVec2 c=centre(w,h);
     float r=radius(w,h),line=std::max(1.5f,r*.014f);
     dl->AddCircle(c,r*.68f,Edge,64,line*3);
     dl->AddCircle(c,r*.68f,Brass,64,line);
@@ -227,8 +227,9 @@ inline void draw_overlay(int w,int h){
                 !id?"—":n?"x"+std::to_string(n):"Not carried");
     }
     ImVec2 a(c.x-r*.56f,c.y-r*.27f),b(c.x+r*.56f,c.y+r*.27f);
-    plate(dl,a,b,line,false,true);
-    centred(dl,font,r*.105f,ImVec2(c.x,c.y-r*.13f),r, Cream,"ITEMS "+std::to_string(page+1)+" / 4  "+PageNames[page]);
+    window(dl,a,b,line);
+    header_pattern(dl,ImVec2(a.x+line,a.y+line),ImVec2(b.x-line,c.y-r*.065f),line);
+    centred(dl,font,r*.105f,ImVec2(c.x,c.y-r*.13f),r, Amber,"ITEMS "+std::to_string(page+1)+" / 4  "+PageNames[page]);
     const auto id=selected>=0?wheel[page*Sectors+selected]:0;
     centred(dl,font,r*.115f,ImVec2(c.x,c.y+r*.04f),r, id&&count(g,id)?Amber:Cream,
             selected>=0?name(g,id):"Choose item");

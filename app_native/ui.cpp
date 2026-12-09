@@ -102,6 +102,14 @@ void ui_init(SDL_Window* window, SDL_Renderer* renderer, const std::string& data
     ImFont* font = sans ? io.Fonts->AddFontFromFileTTF(sans, cfg.SizePixels, &cfg) : nullptr;
     if (!font) io.Fonts->AddFontDefaultVector(&cfg);
     if (serif) io.Fonts->AddFontFromFileTTF(serif, cfg.SizePixels, &cfg);  // (Fonts[1]: touch.cpp's titles)
+#ifdef _WIN32
+    // Separate regular-weight font for the native-style menus only. Do not
+    // append it in the absence of the serif: Fonts[1] is an existing contract.
+    if(serif){
+        const char* regular=first_font({"C:/Windows/Fonts/segoeui.ttf","C:/Windows/Fonts/arial.ttf"});
+        if(regular) HuntHudStyle::menu_font=io.Fonts->AddFontFromFileTTF(regular,cfg.SizePixels,&cfg);
+    }
+#endif
     std::fprintf(stderr, "[Info] App: ImGui %s, font %s, titles %s\n", IMGUI_VERSION, sans ? sans : "ImGui's",
                  serif ? serif : "the same");
     ImGui::StyleColorsDark();
