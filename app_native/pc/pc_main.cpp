@@ -1579,7 +1579,11 @@ int main(int argc, char* argv[]) {
         }
         if (item_step) Port::Hooks::ScrollModernItemBar(dpad == mh4n::kPadLeft ? -1 : 1);
         in.buttons = game_buttons | ui.buttons;
-        if (RadialItems::use_button) in.buttons |= mh4n::kPadY;
+        // Modern Controls remaps the game's use-item action to X (physical Square
+        // under its forced Label mapping). Vanilla uses Y. Inject the guest
+        // button, not a physical controller label.
+        if (RadialItems::use_button)
+            in.buttons |= controls_modern_face_locked() ? mh4n::kPadX : mh4n::kPadY;
         const bool ui_circle = ui.circle_x != 0 || ui.circle_y != 0, ui_cstick = ui.cstick_x != 0 || ui.cstick_y != 0;
         in.circle_x = ui_circle ? ui.circle_x : pad.circle_x;
         in.circle_y = ui_circle ? ui.circle_y : pad.circle_y;
