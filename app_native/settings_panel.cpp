@@ -32,6 +32,7 @@
 #include "pc_display.h"  // (MH4U for PC: its own rows, pc/settings_pc.inc)
 #include "pc_hdr.h"
 #include "settings_pc.h"
+#include "platform/weapon_names.h"
 #endif
 #include <strings.h>
 

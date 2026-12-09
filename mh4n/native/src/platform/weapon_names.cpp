@@ -33,6 +33,7 @@ constexpr int kIconSide = 96;  // a cell as the app gets it (the sheet's 24 pixe
 std::mutex g_mutex;
 std::map<int, std::vector<std::vector<std::string>>> g_names;  // (a language read; empty while being read, or none)
 std::map<int, std::vector<std::string>> g_items;               // (the items' names, by id)
+std::map<int, std::vector<std::uint8_t>> g_item_atlas;
 std::map<int, std::vector<std::uint8_t>> g_icons;              // (the classes' icons, kIconSide a side, side by side)
 std::map<int, bool> g_started;
 
@@ -47,7 +48,7 @@ std::string Trim(std::string s) {
 // levels in bits 0-5, the width in 6-18 and the height in 19-31, +12 the format in bits 8-15, 0x10 the console's IA4;
 // one level, its texels the last width x height bytes): its large icons from y 208, 24 pixels a cell, ten a row, which
 // the game tints by rarity. Each weapon's cell, made kIconSide a side with whole pixels, side by side, RGBA.
-bool ReadIcons(const fs::GameRomFsFile& arc, const char* lang, std::vector<std::uint8_t>* out) {
+bool ReadIcons(const fs::GameRomFsFile& arc, const char* lang, std::vector<std::uint8_t>* out, std::vector<std::uint8_t>* atlas) {
     std::vector<unsigned char> t;
     if (!monster_names::ArcFile(arc, std::string(lang) + "\\lyt\\common\\texture\\cmn_icon_GSM_NOMIP", &t) || t.size() < 20 ||
         std::memcmp(t.data(), "TEX", 4) != 0)
@@ -65,6 +66,10 @@ bool ReadIcons(const fs::GameRomFsFile& arc, const char* lang, std::vector<std::
         const unsigned char v = texels[((y / 8) * (w / 8) + x / 8) * 64 + m];
         out[0] = out[1] = out[2] = static_cast<std::uint8_t>((v >> 4) * 17), out[3] = static_cast<std::uint8_t>((v & 15) * 17);
     };
+    atlas->resize(std::size_t(w) * h * 4);
+    for (std::uint32_t y = 0; y < h; ++y)
+        for (std::uint32_t x = 0; x < w; ++x)
+            texel(x, y, atlas->data() + (std::size_t(y) * w + x) * 4);
     constexpr int cell = 24, top = 208, k = kIconSide / cell;
     out->assign(std::size_t{kIconSide} * kIconSide * kClasses * 4, 0);
     for (int j = 0; j < kClasses; ++j) {
@@ -116,7 +121,7 @@ void Prepare(int language) {
     std::thread([language]() {
         std::vector<std::vector<std::string>> names;
         std::vector<std::string> items;
-        std::vector<std::uint8_t> icons;
+        std::vector<std::uint8_t> icons, atlas;
         std::string why;
         const auto t0 = std::chrono::steady_clock::now();
         const bool ok = Read(language, &names, &why);
@@ -126,7 +131,7 @@ void Prepare(int language) {
             std::string why2;
             if (fs::OpenGameRomFsFile(std::string(lang) + "/data/core_common.arc", &arc, &why2)) {
                 if (!ReadItems(arc, lang, &items)) items.clear();
-                if (!ReadIcons(arc, lang, &icons)) icons.clear();
+                if (!ReadIcons(arc, lang, &icons, &atlas)) { icons.clear(); atlas.clear(); }
             }
         }
         if (!ok && why == "no game runs") {  // (too early: again on a later call)
@@ -149,6 +154,7 @@ void Prepare(int language) {
         g_names[language] = std::move(names);
         g_items[language] = std::move(items);
         g_icons[language] = std::move(icons);
+        g_item_atlas[language] = std::move(atlas);
     }).detach();
 }
 
@@ -165,6 +171,14 @@ bool Icons(int language, std::vector<std::uint8_t>* rgba, int* cell) {
     if (it == g_icons.end() || it->second.empty()) return false;
     *rgba = it->second;
     *cell = kIconSide;
+    return true;
+}
+
+bool ItemAtlas(int language, std::vector<std::uint8_t>* rgba) {
+    std::lock_guard lock(g_mutex);
+    const auto it = g_item_atlas.find(language);
+    if (it == g_item_atlas.end() || it->second.size() != 256u * 512u * 4u) return false;
+    *rgba = it->second;
     return true;
 }
 

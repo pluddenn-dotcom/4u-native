@@ -24,6 +24,9 @@ std::string Item(int language, int id);
 // pixels a side, side by side, RGBA; false while being read or with none. Any thread.
 bool Icons(int language, std::vector<std::uint8_t>* rgba, int* cell);
 
+// Original item icon sheet, decoded from the player's own RomFS. 256x512 RGBA.
+bool ItemAtlas(int language, std::vector<std::uint8_t>* rgba);
+
 // Starts reading the names of `language`, once (nothing for -1 or a language the game has no texts in). Any thread.
 void Prepare(int language);
 

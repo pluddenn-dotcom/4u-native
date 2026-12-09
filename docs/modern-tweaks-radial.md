@@ -1,30 +1,34 @@
-# Radial menu — development foundation
+# Radial menu — native development build
 
-Isolated development branch, not yet a release feature. No new guest-code hooks or
-texture pack required. Optional and disabled by default.
+Optional PC feature; no guest-code patch or distributed game assets. Four wheels
+with eight shortcuts each; L1 opens, right stick points, up/down switches wheel,
+release L1 while pointing confirms. D-pad behavior outside the wheel remains.
+Default on-use behavior can be switched to select-only in Radial menu setup.
+Assignments and HUD size/position are persisted in the app INI, not save data.
+The controller-accessible settings editor assigns items from the current pouch.
 
-- Four eight-slot wheels. Assign by item ID, not inventory position.
-- Physical L1 opens the HUD; right stick selects clockwise starting at north.
-- Up/down cycles wheels; L1 release requests selection through the existing
-  game-thread item-bar mechanism. No automatic item activation yet.
-- A request expires after 30 game frames, is revalidated against local inventory
-  and the game's own item-bar traversal, and is dropped in menus/invalid states.
-- Original D-pad controls remain outside the wheel.
-- Debug numbers are not final icons or labels. The shared vector theme is
-  a starting point for the radial menu and future town menus.
-- Config: [ModernTweaks] RadialMenu=on; [RadialMenu] Wheel1Slot1 through
-  Wheel4Slot8 (numeric ID, -1 automatic, 0 empty), Size=22, X=76, Y=66.
-- Source evidence: EUR 1.1.0 B15550..B15674 reads 46 records from
-  hunter+0xe30, ID +0x236, signed count +0x238, stride 4. The existing
-  mapped FN_ITEM_NEXT is used for selectable items; arbitrary pouch entries
-  may not be selectable. Never write IDs or counts.
+Original names are read from the player's localized itemName LMD, and sprites
+from cmn_icon_GSM_NOMIP, reusing the weapon tree's RomFS decoder. Read-only
+metadata: item record +4 shape, +5 colour, 24px cells at y=208, ten per row;
+the palette is the game's initialized ABGR table. Unsupported metadata falls
+back to item IDs rather than inventing artwork. No textures are bundled.
 
-## Before integration
+Pouch evidence: EUR 1.1.0 B15550..B15674, hunter+0xe30, ID +0x236, signed
+count +0x238, stride 4, 46 records. Item-use requests are dispatched after
+the existing hunter input-copy hook, with local-player, menu, quest, freshness,
+pouch, game action-list, item and timer gates. Uses the game's touch-shortcut
+command and does not write item quantities. Select-only uses FN_ITEM_NEXT.
+The native input-copy timing still needs validation. Direct use with a drawn
+weapon other than Sword and Shield is refused, not queued. Automatic sheathing,
+R3 activation, original typography and original panel textures are future work.
 
-- Resolve original item names and sprites from game data, including localization.
-- Implement and validate normal item-use command, with optional activation style.
-- In-game shortcut assignment editor, HUD placement and scale editor.
-- Review edge cases (focus loss, controller remaps, menus, use while moving,
-  D-pad linger/selection state, no item or depleted items).
-- Build and verify on the integration target before release.
-- Town interface follows: shared assets and hide transitional bottom frames.
+Technical references:
+- Existing 4UNative weapon_names.cpp, weapon_tree_panel.cpp, hooks.cpp.
+- popzol/4u-heavenfall-mod-beta (GPL-3.0), core/equipment/tables/item_data.py,
+  core/equipment/new_gear/new_items.py, core/interface/radial_menu/radial_wheel.c,
+  core/game/executable/blocks.py. Used its documented game facts (icon shape
+  and colour offsets, tint table, touch-item command and eligibility gates).
+  The native implementation and UI are separate. EUR text addresses translated
+  by 4UNative's eur_v110 map (+0x50 in the relevant range).
+- Development branch only; no runtime validation yet. Compile CI first, then
+  batch-test with original controls, current Modern Controls IPS and HD packs.

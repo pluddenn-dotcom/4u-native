@@ -2772,7 +2772,20 @@ std::atomic<int> item_steps_asked{0};       // ScrollItemBar: steps not taken ye
 // Repeats replace, rather than accumulate, a pending step during an action that blocks selection.
 std::atomic<s64> modern_item_step{0};
 std::atomic<bool> radial_menu_enabled{false};
-std::atomic<u64> radial_item_request{0};  // snapshot frame in high word, ID in low word
+std::atomic<u64> radial_item_request{0};  // snapshot frame in high word, ID and use flag in low word
+constexpr u64 RADIAL_USE = 1u << 16;
+GameAddr ITEM_TABLE{0x00f029e4};               // 20 bytes an item; +2 bit 0x10: an item the screen handles itself
+GameAddr RADIAL_TINT_TABLE{0x0108a1b4};        // 14 initialized ABGR item-icon colours
+// Touch-shortcut gates: EUR v1.1.0 B3D55C, B2ADFC, B08F94; translated
+// to USA 1.3.0 by the port's verified +0x50 text shift.
+GameAddr FN_RADIAL_ITEM_USABLE{0x00b3d50c};
+GameAddr FN_RADIAL_LIST_HAS{0x00b2adac};
+GameAddr FN_RADIAL_USE_READY{0x00b08f44};
+bool RadialUseKnown() {
+    return FN_RADIAL_ITEM_USABLE.Known() && FN_RADIAL_LIST_HAS.Known() &&
+           FN_RADIAL_USE_READY.Known() && FN_IS_LOCAL.Known() &&
+           FN_HOLDER_ASK.Known() && FN_HOLDER_ENDING.Known();
+}
 // EUR v1.1.0: B15550..B15674 iterates 46 records in hunter->state.
 // ID is the u16 at +0x236, positive signed count at +0x238, stride 4.
 constexpr u32 RADIAL_ITEM_ID = 0x236, RADIAL_ITEM_COUNT = 0x238;
@@ -2785,9 +2798,25 @@ void ReadRadialPouch(RCtx* ctx, u32 hunter, GameState& s) {
     for (int i = 0; i < RADIAL_POUCH_SLOTS; ++i) {
         const u16 id = rd16(ctx, state + RADIAL_ITEM_ID + 4 * i);
         const u16 count = rd16(ctx, state + RADIAL_ITEM_COUNT + 4 * i);
-        if (id && count && count < 0x8000) s.radial_pouch[i] = {id, count};
+        if (id && id < 0x790 && count && count < 0x8000) {
+            auto& out = s.radial_pouch[i];
+            out.id = id;
+            out.count = count;
+            if (ITEM_TABLE.Known() && RADIAL_TINT_TABLE.Known()) {
+                const u32 record = ITEM_TABLE + 20u * id;
+                const u8 shape = rd8(ctx, record + 4), colour = rd8(ctx, record + 5);
+                if (shape < 120 && colour < 14) {
+                    out.shape = shape;
+                    const u32 tint = rd32(ctx, RADIAL_TINT_TABLE + 4u * colour);
+                    if ((tint >> 24) == 0xff) out.tint = tint;
+                }
+            }
+        }
     }
     s.radial_pouch_valid = true;
+    const u32 control = GAME_CONTROL.Known() ? rd32(ctx, GAME_CONTROL) : 0;
+    if (HeapPointer(control)) s.radial_language = rd8(ctx, control + 0x11);
+    s.radial_use_available = RadialUseKnown();
 }
 
 
@@ -2881,6 +2910,57 @@ u32 ModernSelectionItems(RCtx* ctx, u32 hunter) {
     return items == modern_input_items ? items : 0;
 }
 
+// A shortcut request is consumed AFTER the original input copy has rebuilt
+// the hunter's command words, on the local hunter's game thread. The game's
+// own action transitions handle consumption and animation. Based on the
+// documented touch-shortcut gates in Heavenfall (GPL-3.0), see docs.
+void RadialUseAfterInput(RCtx* ctx, u32 hunter) {
+    u64 request = radial_item_request.load(std::memory_order_relaxed);
+    if (!(request & RADIAL_USE) || !radial_menu_enabled.load(std::memory_order_relaxed)) return;
+    if (!modern_item_input_ready || !GameFunctionsKnown() || !RadialUseKnown() ||
+        !HeapPointer(hunter) || CallGame(ctx, FN_IS_LOCAL, {hunter}) == 0) return;
+    if (!radial_item_request.compare_exchange_strong(request, 0, std::memory_order_relaxed)) return;
+    const u16 id = static_cast<u16>(request);
+    const u32 state = rd32(ctx, hunter + HUNTER_STATE);
+    const u32 items = rd32(ctx, hunter + HUNTER_ITEMS);
+    const u32 frame = rd32(ctx, FRAMES_SUBMITTED);
+    if (frame - static_cast<u32>(request >> 32) > 30 ||
+        !HeapPointer(state) || !HeapPointer(items) ||
+        rd8(ctx, QUEST_HUD + HUD_STATE) != HUD_HUNTING || GameMenuOpen(ctx) ||
+        !ItemSelectAllowed(ctx, hunter) || modern_item_legacy ||
+        rd8(ctx, items + ITEMS_SELECTION) != 0 || !id || id >= 0x790) return;
+    const int drawn = WeaponOut(ctx, hunter);
+    // Initial use mode is deliberately conservative: no forced sheathe queue.
+    // The Sword and Shield can use an item drawn, by the game's second set.
+    const bool sns = rd8(ctx, state + 0x31) == 1;
+    if (drawn < 0 || (drawn && !sns)) {
+        LogInfo("radial menu: item {} refused (sheathe the weapon first)", id);
+        return;
+    }
+    u32 slot = RADIAL_POUCH_SLOTS;
+    for (u32 i = 0; i < RADIAL_POUCH_SLOTS; ++i) {
+        const u16 count = rd16(ctx, state + RADIAL_ITEM_COUNT + 4 * i);
+        if (rd16(ctx, state + RADIAL_ITEM_ID + 4 * i) == id && count && count < 0x8000) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot >= RADIAL_POUCH_SLOTS ||
+        CallGame(ctx, FN_RADIAL_ITEM_USABLE, {hunter, id}) == 0 ||
+        CallGame(ctx, FN_RADIAL_LIST_HAS, {hunter, 0x80u, 0xf4u}) == 0 ||
+        CallGame(ctx, FN_RADIAL_USE_READY, {hunter}) == 0 ||
+        rd8(ctx, items + 0x594) == 1 || static_cast<s32>(rd32(ctx, items + 0x204)) > 0) {
+        LogInfo("radial menu: item {} refused by normal use gates", id);
+        return;
+    }
+    // Normal touch shortcut: a separate pouch slot, never the main bar's
+    // selected index. The engine executes the use and owns all inventory writes.
+    wr16(ctx, items + 0x592, static_cast<u16>(slot));
+    wr32(ctx, state + 0x3dc, rd32(ctx, state + 0x3dc) | 0x800u);
+    if (sns) wr32(ctx, state + 0x3e4, rd32(ctx, state + 0x3e4) | 0x20000000u);
+    LogInfo("radial menu: requested normal item use {} (slot {})", id, slot);
+}
+
 // 0x00b1cda0 USA / 0x00b1cdf0 EUR: copy and filter the hunter's gameplay inputs.
 // Temporarily hide only the selection byte from this routine, not from the HUD.
 void ModernHunterInputCopy(RCtx* ctx, RFunc original) {
@@ -2888,6 +2968,7 @@ void ModernHunterInputCopy(RCtx* ctx, RFunc original) {
     const u32 items = ModernSelectionItems(ctx, hunter);
     if (items == 0 || rd8(ctx, items + ITEMS_SELECTION) != 1) {
         original(ctx);
+        RadialUseAfterInput(ctx, hunter);
         return;
     }
     wr8(ctx, items + ITEMS_SELECTION, 0);
@@ -2895,6 +2976,7 @@ void ModernHunterInputCopy(RCtx* ctx, RFunc original) {
     if (rd32(ctx, hunter + HUNTER_ITEMS) == items && rd8(ctx, items + ITEMS_SELECTION) == 0) {
         wr8(ctx, items + ITEMS_SELECTION, 1);
     }
+    RadialUseAfterInput(ctx, hunter);
 }
 
 // 0x00b15394 USA / 0x00b153e4 EUR: the original item-bar handler. Its A/Y action
@@ -2927,8 +3009,10 @@ void ModernHunterItemSelection(RCtx* ctx, RFunc original) {
 
 /// Once a frame (Frame, after the original): one step of the item bar the app asked for, if the hunter can take it.
 void RadialSelectStep(RCtx* ctx) {
-    const u64 request = radial_item_request.exchange(0, std::memory_order_relaxed);
-    if (!request || !radial_menu_enabled.load(std::memory_order_relaxed) || !GameFunctionsKnown() ||
+    u64 request = radial_item_request.load(std::memory_order_relaxed);
+    if (!request || (request & RADIAL_USE)) return;
+    if (!radial_item_request.compare_exchange_strong(request, 0, std::memory_order_relaxed)) return;
+    if (!radial_menu_enabled.load(std::memory_order_relaxed) || !GameFunctionsKnown() ||
         !FN_ITEM_NEXT.Known() || !FN_IS_LOCAL.Known() ||
         rd8(ctx, QUEST_HUD + HUD_STATE) != HUD_HUNTING || GameMenuOpen(ctx)) return;
     const u32 frame = rd32(ctx, FRAMES_SUBMITTED);
@@ -3306,7 +3390,6 @@ GameAddr ITEM_BOX_OWNER{0x00fcf7ec};           // the item box's owner*
 GameAddr FN_BOX_ROOM{0x00c1daa0};              // (box, box + 0x5c)
 GameAddr FN_BOX_FITS{0x00c20540};              // (box, item, box + 0x1ba, room): 0 it does not fit
 GameAddr FN_BOX_ADD{0x00c1ea00};               // (box, item, count, out*): what did not go in
-GameAddr ITEM_TABLE{0x00f029e4};               // 20 bytes an item; +2 bit 0x10: an item the screen handles itself
 GameAddr FN_REWARD_SPECIAL{0x00abfbe8};        // (screen, slot*)
 GameAddr FN_REWARD_TAKEN{0x00ab8b9c};          // (screen, item)
 GameAddr FN_REWARDS_EMPTY{0x00ab4b10};         // (screen, 0 main / 1 second): 1 the list is empty
@@ -4426,6 +4509,7 @@ std::vector<std::string> Install(const RCodeInfo& info) {
     frames = 0;
     modern_item_input_ready = false;
     modern_item_legacy = false;
+    radial_item_request.store(0, std::memory_order_relaxed);
     ClearModernInputOwner();
     item_open_set = 0;
     dlc_installed = -1, dlc_flags_phase = 0, dlc_flags_backup.clear(), dlc_flags_failed = false, dlc_flags_set = 0;
@@ -4756,10 +4840,13 @@ void SetRadialMenuEnabled(bool enabled) {
     if (!enabled) radial_item_request.store(0, std::memory_order_relaxed);
 }
 
-void RequestRadialItemSelection(std::uint16_t id, std::uint32_t frame) {
-    if (id && radial_menu_enabled.load(std::memory_order_relaxed))
-        radial_item_request.store((static_cast<u64>(frame) << 32) | id, std::memory_order_relaxed);
+void RequestRadialItemSelection(std::uint16_t id, std::uint32_t frame, bool use) {
+    if (id && id < 0x790 && radial_menu_enabled.load(std::memory_order_relaxed))
+        radial_item_request.store((static_cast<u64>(frame) << 32) | (use ? RADIAL_USE : 0) | id,
+                                  std::memory_order_relaxed);
 }
+
+void CancelRadialItemRequest() { radial_item_request.store(0, std::memory_order_relaxed); }
 
 void SetModernItemBarOpen(bool open) {
     modern_item_open.store(open, std::memory_order_relaxed);

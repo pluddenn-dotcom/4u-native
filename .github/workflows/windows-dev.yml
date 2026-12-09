@@ -7,6 +7,7 @@ on:
       - feature/shared-image-tiling
       - feature/modern-tweaks
       - integration/upstream-1.0.2.6
+      - feature/radial-menu
   workflow_dispatch:
 
 permissions:

@@ -17,6 +17,14 @@ void pc_draft_load(PcDraft& d) {
     d.shared_tiling = app_setting("Graphics", "SharedImageTiling", "auto");
     if (d.shared_tiling != "linear" && d.shared_tiling != "optimal") d.shared_tiling = "auto";
     d.modern_radial_menu = app_setting_bool("ModernTweaks", "RadialMenu", false);
+    d.radial_auto_use = app_setting_bool("RadialMenu","AutoUse",true);
+    d.radial_size = std::clamp(app_setting_int("RadialMenu","Size",22),12,35);
+    d.radial_x = std::clamp(app_setting_int("RadialMenu","X",76),0,100);
+    d.radial_y = std::clamp(app_setting_int("RadialMenu","Y",66),0,100);
+    for (int i=0;i<32;++i) {
+        char key[40]; std::snprintf(key,sizeof(key),"Wheel%dSlot%d",i/8+1,i%8+1);
+        d.radial_slots[i]=std::clamp(app_setting_int("RadialMenu",key,-1),-1,1935);
+    }
     d.modern_dpad_items = app_setting_bool("ModernTweaks", "DpadItems", false);
     d.modern_hide_item_bar_l_hint = app_setting_bool("ModernTweaks", "HideItemBarLHint", false);
     d.modern_hide_overhead_item_icon = app_setting_bool("ModernTweaks", "HideOverheadItemIcon", false);
@@ -39,6 +47,14 @@ void pc_draft_save(const PcDraft& d, const PcDraft& o) {
     if (d.shared_tiling != o.shared_tiling) app_setting_set("Graphics", "SharedImageTiling", d.shared_tiling);
     if (d.modern_radial_menu != o.modern_radial_menu)
         app_setting_set("ModernTweaks", "RadialMenu", d.modern_radial_menu ? "on" : "off");
+    if (d.radial_auto_use != o.radial_auto_use) app_setting_set("RadialMenu","AutoUse",d.radial_auto_use?"on":"off");
+    if (d.radial_size != o.radial_size) app_setting_set_int("RadialMenu","Size",d.radial_size);
+    if (d.radial_x != o.radial_x) app_setting_set_int("RadialMenu","X",d.radial_x);
+    if (d.radial_y != o.radial_y) app_setting_set_int("RadialMenu","Y",d.radial_y);
+    for (int i=0;i<32;++i) if(d.radial_slots[i]!=o.radial_slots[i]) {
+        char key[40]; std::snprintf(key,sizeof(key),"Wheel%dSlot%d",i/8+1,i%8+1);
+        app_setting_set_int("RadialMenu",key,d.radial_slots[i]);
+    }
     if (d.modern_dpad_items != o.modern_dpad_items) app_setting_set("ModernTweaks", "DpadItems", d.modern_dpad_items ? "on" : "off");
     if (d.modern_hide_item_bar_l_hint != o.modern_hide_item_bar_l_hint)
         app_setting_set("ModernTweaks", "HideItemBarLHint", d.modern_hide_item_bar_l_hint ? "on" : "off");
@@ -266,8 +282,8 @@ void pc_rows_modern_tweaks(std::vector<Row>& r) {
          : en_es("Modern Controls IPS not detected. Native tweaks can be used independently.",
                  "IPS Modern Controls no detectado. Los ajustes nativos son independientes."));
     add_bool(r, "modern.radial_menu", en_es("Radial menu (experimental)", "Menú radial (experimental)"), &s.draft.pc.modern_radial_menu);
-    r.back().help = en_es("Hold physical L1 in a quest; right stick highlights, D-pad up/down changes wheels, release L1 selects the item. This prototype shows item IDs instead of icons and does not use items automatically. Off by default.",
-                          "Mantén L1 durante una misión; el stick derecho resalta, arriba/abajo cambia de rueda, suelta L1 para seleccionar. Este prototipo muestra IDs y no usa objetos automáticamente. Desactivado por defecto.");
+    r.back().help = en_es("Hold physical L1 in a quest; right stick highlights, D-pad up/down changes wheels. Release L1 while pointing to use or select an item. Sheathe first (except Sword and Shield). Off by default.",
+                          "Mantén L1 durante una misión; el stick derecho resalta, arriba/abajo cambia de rueda. Suelta L1 para usar o elegir el objeto. Envaina primero (excepto espada y escudo). Desactivado por defecto.");
     add_bool(r, "modern.dpad_items", en_es("D-pad item scrolling", "Objetos con la cruceta"), &s.draft.pc.modern_dpad_items);
     r.back().help = en_es("During a hunt, the D-pad no longer turns the camera. Tap left or right to select an item or hold to scroll repeatedly without L. The item bar expands while scrolling and collapses after a short delay. Combat buttons retain their normal actions; holding L uses the original selection controls. Up and down are reserved. Menus and towns are unchanged. Off by default.",
                           "Durante una misión, la cruceta ya no gira la cámara. Pulsa izquierda o derecha para elegir un objeto o mantenlo para desplazarte sin L. La barra se amplía al desplazarse y se contrae poco después. Los botones de combate conservan su función; mantener L usa los controles originales. Arriba y abajo quedan reservados. Menús y pueblos no cambian. Desactivado por defecto.");
@@ -285,3 +301,67 @@ void pc_reset_modern_tweaks() {
     s.draft.pc.modern_hide_overhead_item_icon = false;
 }
 MENU_ENTRY("gameplay/modern_tweaks", 10, pc_rows_modern_tweaks, pc_reset_modern_tweaks);
+
+MENU_PAGE("gameplay/modern_tweaks/radial", "Radial menu setup", "gameplay/modern_tweaks", 30);
+void pc_rows_radial_setup(std::vector<Row>& r) {
+    auto& d=s.draft.pc;
+    add_bool(r,"radial.auto_use",en_es("Use item on release","Usar objeto al soltar"),&d.radial_auto_use);
+    r.back().help=en_es("Off: only select the shortcut on the normal item bar. On: use it through the game's own item command if allowed.",
+                        "Desactivado: solo selecciona en la barra. Activado: usa el objeto si el juego lo permite.");
+    add_number(r,"radial.size",en_es("Wheel size","Tamaño de rueda"),&d.radial_size,12,35,1,"%d%%");
+    add_number(r,"radial.x",en_es("Horizontal position","Posición horizontal"),&d.radial_x,0,100,2,"%d%%");
+    add_number(r,"radial.y",en_es("Vertical position","Posición vertical"),&d.radial_y,0,100,2,"%d%%");
+}
+void pc_reset_radial_setup() {
+    auto& d=s.draft.pc;
+    d.radial_auto_use=true; d.radial_size=22; d.radial_x=76; d.radial_y=66;
+}
+MENU_ENTRY("gameplay/modern_tweaks/radial",10,pc_rows_radial_setup,pc_reset_radial_setup);
+
+void pc_radial_wheel_rows(std::vector<Row>& r, int wheel) {
+    const auto g=Port::Hooks::CurrentGameState();
+    const int lang=g.radial_language;
+    mh4n::platform::weapon_names::Prepare(lang);
+    std::vector<int> carried{-1,0};
+    std::vector<std::string> names{en_es("Automatic","Automático"),en_es("Empty","Vacío")};
+    for(const auto& item:g.radial_pouch) {
+        if(!item.id || !item.count || std::find(carried.begin(),carried.end(),item.id)!=carried.end()) continue;
+        carried.push_back(item.id);
+        auto name=mh4n::platform::weapon_names::Item(lang,item.id);
+        names.push_back(name.empty()?"Item "+std::to_string(item.id):name);
+    }
+    if(!g.radial_pouch_valid)
+        note(r,"radial.pouch_note",en_es("Open this page during a quest with Radial menu enabled to assign items from your pouch.",
+                                        "Abre esta página durante una misión con el menú radial activo para asignar objetos."));
+    const char* dir[]={"Up","Up-right","Right","Down-right","Down","Down-left","Left","Up-left"};
+    for(int i=0;i<8;++i) {
+        const int index=wheel*8+i, selected=s.draft.pc.radial_slots[index];
+        auto values=carried; auto labels=names;
+        auto at=std::find(values.begin(),values.end(),selected);
+        if(at==values.end()) {
+            values.push_back(selected);
+            auto name=mh4n::platform::weapon_names::Item(lang,selected);
+            labels.push_back(name.empty()?"Item "+std::to_string(selected):name);
+        }
+        const int pick=static_cast<int>(std::find(values.begin(),values.end(),selected)-values.begin());
+        const std::string row="radial.slot."+std::to_string(index);
+        add_choice(r,row.c_str(),dir[i],pick,labels,[index,values](int v){s.draft.pc.radial_slots[index]=values[v];});
+    }
+}
+void pc_rows_radial_1(std::vector<Row>& r){pc_radial_wheel_rows(r,0);}
+void pc_rows_radial_2(std::vector<Row>& r){pc_radial_wheel_rows(r,1);}
+void pc_rows_radial_3(std::vector<Row>& r){pc_radial_wheel_rows(r,2);}
+void pc_rows_radial_4(std::vector<Row>& r){pc_radial_wheel_rows(r,3);}
+void pc_reset_radial_wheel(int wheel){for(int i=0;i<8;++i)s.draft.pc.radial_slots[wheel*8+i]=-1;}
+void pc_reset_radial_1(){pc_reset_radial_wheel(0);}
+void pc_reset_radial_2(){pc_reset_radial_wheel(1);}
+void pc_reset_radial_3(){pc_reset_radial_wheel(2);}
+void pc_reset_radial_4(){pc_reset_radial_wheel(3);}
+MENU_PAGE("gameplay/modern_tweaks/radial/1","Wheel 1","gameplay/modern_tweaks/radial",20);
+MENU_ENTRY("gameplay/modern_tweaks/radial/1",10,pc_rows_radial_1,pc_reset_radial_1);
+MENU_PAGE("gameplay/modern_tweaks/radial/2","Wheel 2","gameplay/modern_tweaks/radial",21);
+MENU_ENTRY("gameplay/modern_tweaks/radial/2",10,pc_rows_radial_2,pc_reset_radial_2);
+MENU_PAGE("gameplay/modern_tweaks/radial/3","Wheel 3","gameplay/modern_tweaks/radial",22);
+MENU_ENTRY("gameplay/modern_tweaks/radial/3",10,pc_rows_radial_3,pc_reset_radial_3);
+MENU_PAGE("gameplay/modern_tweaks/radial/4","Wheel 4","gameplay/modern_tweaks/radial",23);
+MENU_ENTRY("gameplay/modern_tweaks/radial/4",10,pc_rows_radial_4,pc_reset_radial_4);

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <string>
+#include <array>
 
 struct PcDraft {
     int window_mode = 0;               // [Display] WindowMode: 0 borderless, 1 windowed, 2 fullscreen (pc_display.h)
@@ -14,7 +15,10 @@ struct PcDraft {
     std::string hud_anchor = "whole";  // mh4u.ini's hud_anchor: whole, 16:9, 21:9, 32:9
     std::string gpu;                   // [Graphics] Gpu: "" the renderer's own choice, else a part of a GPU's name
     std::string shared_tiling = "auto"; // [Graphics] SharedImageTiling: auto, linear, optimal (restart)
-    bool modern_radial_menu = false; // [ModernTweaks] RadialMenu (experimental selection-only)
+    bool modern_radial_menu = false; // [ModernTweaks] RadialMenu
+    bool radial_auto_use = true;
+    int radial_size = 22, radial_x = 76, radial_y = 66;
+    std::array<int,32> radial_slots = []{std::array<int,32> a{}; a.fill(-1); return a;}();
     bool modern_dpad_items = false;    // [ModernTweaks] DpadItems, live; independent of code mods
     bool modern_hide_item_bar_l_hint = false; // [ModernTweaks] HideItemBarLHint, live
     bool modern_hide_overhead_item_icon = false; // [ModernTweaks] HideOverheadItemIcon, live

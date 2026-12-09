@@ -200,3 +200,9 @@
 0x010572ec SRESOURCE_INSTANCE                   # online.cpp (the resource manager: getResource at vtable +0x38)
 0x010e7370 DTI_RARCHIVE                         # online.cpp
 0x00b7e808 PATH_QUEST00                         # online.cpp ("loc\\data\\quest00", the quest flow's string)
+
+# Native radial menu: touch-shortcut eligibility and the runtime item-icon palette.
+0x00b3d50c FN_RADIAL_ITEM_USABLE
+0x00b2adac FN_RADIAL_LIST_HAS
+0x00b08f44 FN_RADIAL_USE_READY
+0x0108a1b4 RADIAL_TINT_TABLE
