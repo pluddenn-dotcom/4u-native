@@ -18,6 +18,7 @@
 #ifdef __ANDROID__
 #include <jni.h>
 #else
+#include "radial_items.h"
 #include "pc_input.h"  // (the PC's own keybinds: pc/pc_input.cpp)
 #endif
 
@@ -1111,6 +1112,11 @@ bool controls_event(const SDL_Event& e) {
         }
         if (p->id != g_active) return false;
         const auto b = static_cast<SDL_GamepadButton>(e.gbutton.button);
+#ifndef __ANDROID__
+        if (!ui_settings_open() && !combo_bits(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) &&
+            (b == SDL_GAMEPAD_BUTTON_RIGHT_STICK || b == SDL_GAMEPAD_BUTTON_LEFT_STICK) &&
+            RadialItems::special_button_owned(p->pad,p->id)) return true;
+#endif
         // (a combined button's: its buttons, and nothing else; in the settings it works them as before)
         if (const u32 combo = ui_settings_open() ? 0 : combo_bits(b)) {
             if (g_debug) std::fprintf(stderr, "[Info] Controls: %s is a combined button's\n", SDL_GetGamepadStringForButton(b));
@@ -1323,6 +1329,18 @@ ControlsInput controls_input(std::uint32_t game_frame) {
     if (g_was_open && !open) g_suppress = held;
     g_was_open = open;
     g_suppress &= held;
+#ifndef __ANDROID__
+    RadialItems::update(pad,pad?p->id:0,!open && !ui_settings_open() && !typing() && !town_busy() &&
+                        !weapon_tree_is_open() && !combo_bits(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER));
+    if (RadialItems::capture) {
+        g_suppress |= held;
+        std::fill(std::begin(g_down_at),std::end(g_down_at),0);
+        g_mouse_dx=g_mouse_dy=0;
+        g_out_buttons=0;
+        script_input(game_frame,out);
+        return ControlsInput{};
+    }
+#endif
     if (open) {
         script_input(game_frame, out);
         return out;
@@ -1401,6 +1419,11 @@ ControlsInput controls_input(std::uint32_t game_frame) {
         out.cstick_x = units(right.x), out.cstick_y = units(right.y);
     }
     mouse_camera(hook, dt, out);
+#ifndef __ANDROID__
+    if (RadialItems::camera_block) {
+        out.cstick_x=out.cstick_y=0; out.cam_yaw=out.cam_pitch=0;
+    }
+#endif
     script_input(game_frame, out);
     g_out_buttons = out.buttons;
     return out;

@@ -36,6 +36,11 @@ bool town_busy();
 // The touch screen shown large in the middle, `rect` its place in a window of w x h pixels, `alpha` how far it is in
 // (it fades and grows in, and fades out, in 130 ms)
 bool town_view(int w, int h, SDL_FRect* rect, float* alpha);
+// PC: opt-in preparation without visible bottom screen, using the frame actually uploaded.
+void town_set_modern(bool enabled);
+bool town_modern();
+bool town_needs_bottom();
+void town_set_bottom_frame(std::uint32_t frame);
 // The controller is this module's (the list, the panel's cursor): controls_input gives the game nothing meanwhile
 bool town_takes_pad();
 // While town_takes_pad: the buttons held (mh4n::kPad*, the controller's and the keyboard's), those pressed since the last

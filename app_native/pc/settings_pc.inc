@@ -16,6 +16,8 @@ void pc_draft_load(PcDraft& d) {
     d.gpu = app_setting("Graphics", "Gpu");
     d.shared_tiling = app_setting("Graphics", "SharedImageTiling", "auto");
     if (d.shared_tiling != "linear" && d.shared_tiling != "optimal") d.shared_tiling = "auto";
+    d.modern_radial_items = app_setting_bool("ModernTweaks", "RadialItems", false);
+    d.modern_town_actions = app_setting_bool("ModernTweaks", "TownActions", false);
     d.modern_dpad_items = app_setting_bool("ModernTweaks", "DpadItems", false);
     d.modern_hide_item_bar_l_hint = app_setting_bool("ModernTweaks", "HideItemBarLHint", false);
     d.modern_hide_overhead_item_icon = app_setting_bool("ModernTweaks", "HideOverheadItemIcon", false);
@@ -36,6 +38,8 @@ void pc_draft_save(const PcDraft& d, const PcDraft& o) {
     app_setting_set("Graphics", "PcStats", kStats[std::clamp(d.stats, 0, 2)]);
     app_setting_set("Graphics", "Gpu", d.gpu);
     if (d.shared_tiling != o.shared_tiling) app_setting_set("Graphics", "SharedImageTiling", d.shared_tiling);
+    if (d.modern_radial_items != o.modern_radial_items) app_setting_set("ModernTweaks", "RadialItems", d.modern_radial_items ? "on" : "off");
+    if (d.modern_town_actions != o.modern_town_actions) app_setting_set("ModernTweaks", "TownActions", d.modern_town_actions ? "on" : "off");
     if (d.modern_dpad_items != o.modern_dpad_items) app_setting_set("ModernTweaks", "DpadItems", d.modern_dpad_items ? "on" : "off");
     if (d.modern_hide_item_bar_l_hint != o.modern_hide_item_bar_l_hint)
         app_setting_set("ModernTweaks", "HideItemBarLHint", d.modern_hide_item_bar_l_hint ? "on" : "off");
@@ -262,6 +266,10 @@ void pc_rows_modern_tweaks(std::vector<Row>& r) {
                  "IPS Modern Controls activo. Botones frontales fijados a Etiqueta en esta sesión.")
          : en_es("Modern Controls IPS not detected. Native tweaks can be used independently.",
                  "IPS Modern Controls no detectado. Los ajustes nativos son independientes."));
+    add_bool(r, "modern.radial_items", en_es("Radial item shortcuts (experimental)", "Atajos radiales (experimental)"), &s.draft.pc.modern_radial_items);
+    r.back().help = en_es("Hold L1 and point the right stick at a game shortcut. Release L1 to use it or centre the stick to cancel. Uses the two or four configured touch-item shortcuts. Off by default.", "Mantén L1 y apunta el stick derecho a un atajo del juego. Suelta L1 para usarlo o centra el stick para cancelar. Desactivado por defecto.");
+    add_bool(r, "modern.town_actions", en_es("Modern town actions (experimental)", "Acciones del pueblo modernas (experimental)"), &s.draft.pc.modern_town_actions);
+    r.back().help = en_es("In-game-style town list and hidden preparation of the original menus. Keeps the top screen in place. Off by default.", "Nueva lista del pueblo y preparación oculta de los menús originales. Desactivado por defecto.");
     add_bool(r, "modern.dpad_items", en_es("D-pad item scrolling", "Objetos con la cruceta"), &s.draft.pc.modern_dpad_items);
     r.back().help = en_es("During a hunt, the D-pad no longer turns the camera. Tap left or right to select an item or hold to scroll repeatedly without L. The item bar expands while scrolling and collapses after a short delay. Combat buttons retain their normal actions; holding L uses the original selection controls. Up and down are reserved. Menus and towns are unchanged. Off by default.",
                           "Durante una misión, la cruceta ya no gira la cámara. Pulsa izquierda o derecha para elegir un objeto o mantenlo para desplazarte sin L. La barra se amplía al desplazarse y se contrae poco después. Los botones de combate conservan su función; mantener L usa los controles originales. Arriba y abajo quedan reservados. Menús y pueblos no cambian. Desactivado por defecto.");
@@ -273,6 +281,8 @@ void pc_rows_modern_tweaks(std::vector<Row>& r) {
                           "Oculta el icono del objeto seleccionado sobre el cazador durante la selección. La barra de objetos y los avisos de interacción conservan su comportamiento original. Funciona con la cruceta y la selección original con L, independientemente de otros ajustes modernos. Desactivado por defecto.");
 }
 void pc_reset_modern_tweaks() {
+    s.draft.pc.modern_radial_items = false;
+    s.draft.pc.modern_town_actions = false;
     s.draft.pc.modern_dpad_items = false;
     s.draft.pc.modern_hide_item_bar_l_hint = false;
     s.draft.pc.modern_hide_overhead_item_icon = false;

@@ -18,6 +18,7 @@
 #include "controls.h"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "hunt_hud_style.h"
 #include "mh4n/host.h"
 #include "settings_icons.h"
 #include "settings_locale.h"
@@ -47,6 +48,8 @@ const float ANIM_MS = 130.f;  // the list's and the large screen's fade and scal
 // game's, the Hunters for Hire panel); RESTORE the panel's Town Map tapped; CLOSING the menu closed with Bs
 enum Mode { IDLE, LIST, TAP, WAIT, VIEW_MENU, VIEW_PANEL, RESTORE, CLOSING };
 Mode g_mode = IDLE;
+bool g_modern=false,g_view_ready=false;
+std::uint32_t g_view_ready_from=0,g_view_opened_at=0;
 int g_action = 0, g_sel = 0, g_out_action = 0;
 int g_place = -1, g_menu = -1, g_menu_zero = 0, g_panel = -1;
 bool g_panel_seen = false;  // (the Hunters for Hire panel was seen up since the large screen came)
@@ -92,7 +95,11 @@ void set_mode(Mode m, const char* why) {
     if (g_mode == LIST) g_list_out = now;
     if (m == LIST) g_list_in = now, g_list_out = 0;
     if (is_view(g_mode) && !is_view(m)) g_view_out = now, g_out_action = g_action;
-    if (is_view(m) && !is_view(g_mode)) g_view_in = now, g_view_out = 0;
+    if (is_view(m) && !is_view(g_mode)) {
+        g_view_in=now; g_view_out=0; g_view_ready=false;
+        g_view_opened_at=g_frame; g_view_ready_from=g_frame+2;
+    }
+    if (!is_view(m)) g_view_ready=false;
     g_mode = m;
     g_cursor_down = false;
     g_menu_since = 0, g_menu_zero = 0, g_panel_seen = false;
@@ -135,6 +142,7 @@ ImRect view_rect(float w, float h) {
 // how far in (1) or out (0) the large screen is, -1 not shown
 float view_alpha() {
     const Uint64 now = SDL_GetTicks();
+    if (g_modern && (!is_view(g_mode) || !g_view_ready)) return -1;
     if (is_view(g_mode)) return ease((now - g_view_in) / ANIM_MS);
     if (g_view_out && now - g_view_out < ANIM_MS) return 1 - ease((now - g_view_out) / ANIM_MS);
     return -1;
@@ -165,6 +173,7 @@ void text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, ImU32 col, const char
 }
 // the game's window: wine-dark, a black edge, a red rule with a green one inside it top and bottom, gold studs
 void window_plate(ImDrawList* dl, const ImRect& r, float line) {
+    if (g_modern) { HuntHudStyle::plate(dl,r.Min,r.Max,line,false,true); return; }
     dl->AddRectFilled(ImVec2(r.Min.x + line, r.Min.y + line * 1.5f), ImVec2(r.Max.x + line, r.Max.y + line * 1.5f),
                       IM_COL32(0, 0, 0, 120));
     dl->AddRectFilled(r.Min, r.Max, IM_COL32(50, 25, 24, 242));
@@ -178,6 +187,7 @@ void window_plate(ImDrawList* dl, const ImRect& r, float line) {
 // a row or a button: a dark plate with a bronze edge and a gold rule inside, lit ochre with a glowing edge when picked,
 // brighter still while a finger holds it
 void row_plate(ImDrawList* dl, const ImRect& r, float line, bool lit, bool pressed = false) {
+    if (g_modern) { HuntHudStyle::plate(dl,r.Min,r.Max,line,lit || pressed); return; }
     float in = line * 1.6f;
     if (lit || pressed) {
         dl->AddRectFilledMultiColor(r.Min, r.Max, IM_COL32(150, 104, 30, 250), IM_COL32(206, 158, 42, 250),
@@ -362,7 +372,12 @@ void draw_view(ImDrawList* dl, float W, float H, float a, bool pad) {
 }  // namespace
 
 void town_set_game(int place, int menu, std::uint32_t frame, int panel) {
+    const bool new_frame=frame!=g_frame;
+    const int old_panel=g_panel;
     g_place = place, g_menu = menu, g_frame = frame, g_panel = place == 1 ? panel : -1;
+    if (g_modern && is_view(g_mode) && old_panel!=g_panel) {
+        g_view_ready=false; g_view_ready_from=frame+2;
+    }
     if (g_mode == IDLE) return;
     if (place == 0 || place == 2) {  // (out of the town: whatever was under way is over)
         set_mode(IDLE, "left the town");
@@ -372,21 +387,26 @@ void town_set_game(int place, int menu, std::uint32_t frame, int panel) {
     case LIST:
         if (menu == 1) set_mode(IDLE, "the game took the buttons");  // (a talk came up)
         break;
-    case WAIT:
-        if (!at_rest() || (g_panel < 0 && menu == 1)) set_mode(VIEW_MENU, "the menu opened");
+    case WAIT: {
+        const int expected[]={5,8,11,PANEL_HIRE};
+        const bool opened=g_modern?g_panel==expected[g_action]:(!at_rest() || (g_panel<0 && menu==1));
+        if (opened) set_mode(VIEW_MENU, "the menu opened");
         else if (frame - g_wait_from > OPEN_WAIT) set_mode(IDLE, "nothing opened");
         break;
+    }
     case VIEW_MENU:
         // (the menu closed: the touch screen at rest some turns running; a change between its pages may show it a moment)
         if (at_rest()) {
-            if (++g_menu_zero >= 3) set_mode(IDLE, "the menu closed");
+            if (g_modern) g_view_ready=false;
+            if ((!g_modern || new_frame) && ++g_menu_zero >= 3) set_mode(IDLE, "the menu closed");
         } else {
             g_menu_zero = 0;
         }
         break;
     case CLOSING:
         if (at_rest()) {
-            if (++g_menu_zero >= 3) set_mode(IDLE, "the menu closed");
+            if (g_modern) g_view_ready=false;
+            if ((!g_modern || new_frame) && ++g_menu_zero >= 3) set_mode(IDLE, "the menu closed");
         } else {
             g_menu_zero = 0;
             if (frame >= g_close_from + CLOSE_EVERY) {  // (one more page back)
@@ -399,7 +419,8 @@ void town_set_game(int place, int menu, std::uint32_t frame, int panel) {
         // (the panel gone: the player's Town Map, World Map or Move to Hall)
         if (g_panel >= 0) {
             if (g_panel == PANEL_HIRE) g_panel_seen = true, g_menu_zero = 0;
-            else if (g_panel_seen && ++g_menu_zero >= 3) set_mode(IDLE, "the panel went");
+            else if (g_panel_seen && (!g_modern || new_frame) && ++g_menu_zero >= 3) set_mode(IDLE, "the panel went");
+            else if (g_modern && !g_panel_seen && frame-g_view_opened_at>OPEN_WAIT) set_mode(IDLE, "the panel did not open");
             if (g_mode != VIEW_PANEL) break;
         }
         // (the panel's World Map, a talk: the buttons the game's for half a second; the panel's change shows a moment's 1)
@@ -412,6 +433,16 @@ void town_set_game(int place, int menu, std::uint32_t frame, int panel) {
     }
 }
 
+void town_set_modern(bool enabled) { if (g_mode==IDLE) g_modern=enabled; }
+bool town_modern() { return g_modern; }
+bool town_needs_bottom() { return g_modern && g_mode!=IDLE && g_mode!=LIST; }
+void town_set_bottom_frame(std::uint32_t frame) {
+    if (!g_modern || !is_view(g_mode)) return;
+    const bool correct=g_mode==VIEW_PANEL?g_panel==PANEL_HIRE:g_panel>=0 && !at_rest();
+    const bool fresh=correct && frame && frame>=g_view_ready_from && frame<=g_frame && g_frame-frame<=45;
+    if (fresh && !g_view_ready) g_view_in=SDL_GetTicks();
+    g_view_ready=fresh;
+}
 bool town_available() {
     return g_mode == IDLE && g_place == 1 && g_menu == 0 && at_rest();
 }
@@ -474,7 +505,8 @@ bool town_view(int w, int h, SDL_FRect* rect, float* alpha) {
 }
 
 bool town_takes_pad() {
-    return g_mode == LIST || g_mode == TAP || g_mode == WAIT || g_mode == VIEW_PANEL || g_mode == RESTORE || g_mode == CLOSING;
+    return g_mode == LIST || g_mode == TAP || g_mode == WAIT || g_mode == VIEW_PANEL || g_mode == RESTORE || g_mode == CLOSING ||
+           (g_modern && g_mode==VIEW_MENU && !g_view_ready);
 }
 
 void town_pad(std::uint32_t held, std::uint32_t pressed, float sx, float sy) {
@@ -483,6 +515,7 @@ void town_pad(std::uint32_t held, std::uint32_t pressed, float sx, float sy) {
     const Uint64 now = SDL_GetTicks();
     const float dt = g_last_ms ? std::min<Uint64>(now - g_last_ms, 50) / 1000.f : 0.f;
     g_last_ms = now;
+    if (g_modern && is_view(g_mode) && !g_view_ready) return;
     if (g_mode == LIST) {
         int dir = (held & mh4n::kPadUp) || sy > .55f ? -1 : (held & mh4n::kPadDown) || sy < -.55f ? 1 : 0;
         if (dir != 0 && (dir != g_repeat_dir || now >= g_repeat_at)) {
@@ -561,7 +594,8 @@ bool town_event(const SDL_Event& e) {
     if (!down && !up && e.type != SDL_EVENT_FINGER_MOTION) return false;
     const ImVec2 p(e.tfinger.x * g_w, e.tfinger.y * g_h);
     const ImRect v = view_rect(g_w, g_h);
-    const bool view = is_view(g_mode), on_view = view && v.Contains(p);
+    const bool view = is_view(g_mode) && (!g_modern || g_view_ready), on_view = view && v.Contains(p);
+    if (g_modern && is_view(g_mode) && !g_view_ready) return true;
     if (down && !g_finger_on) {
         g_finger_on = true, g_finger = e.tfinger.fingerID, g_finger_p = p;
         g_finger_row = -1, g_finger_view = g_finger_outside = false;

@@ -22,6 +22,7 @@
 #include "touch.h"
 #include "town.h"
 #ifndef __ANDROID__
+#include "radial_items.h"
 #include "pc_input.h"  // (the PC's list of the controls: pc/pc_input.cpp)
 #endif
 #include "weapon_tree_ui.h"
@@ -289,6 +290,7 @@ void ui_frame(int width, int height, const UiScreens& screens, bool controller) 
     if (!menu && !thanks) weapon_tree_frame(width, height, controller);  // (1.0.2: the Smithy's weapon tree)
     game_keyboard_frame(width, height, g_settings_open);
 #ifndef __ANDROID__
+    if (!menu && !thanks) RadialItems::draw_overlay(width,height);
     pc_input_frame(width, height);  // (the list of the controls; the first starts' line)
 #endif
     settings_panel(&g_settings_open);  // (also the FPS counter, while it is on)

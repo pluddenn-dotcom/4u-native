@@ -64,6 +64,7 @@
 #include "gpu/backend/driver_hooks.h"
 #include "perfstats.h"
 #include "quick_items.h"
+#include "radial_items.h"
 #include "services/fs/dump_source.h"
 #include "settings_panel.h"
 #include "shared_screens.h"
@@ -252,6 +253,7 @@ struct ScreenPicture {
     std::shared_ptr<const mh4n::present::SharedPicture> shared;  // (the renderer's buffer: pc_screens.cpp)
     mh4n::present::ImageRegion region;
     u32 w = 0, h = 0;
+    u32 game_frame=0;
 };
 
 struct Screens {
@@ -296,7 +298,10 @@ public:
             Take(frame.top, g_screens.top);
             if (items_accept_) {
                 Take(frame.bottom, g_screens.bottom);
-                if (frame.bottom) g_items_picture.store(true, std::memory_order_relaxed);
+                if (frame.bottom) {
+                    g_screens.bottom.game_frame=frame.game_frame;
+                    g_items_picture.store(true, std::memory_order_relaxed);
+                }
             }
             ++g_screens.sequence;
             g_screens.game_frame = frame.game_frame;
@@ -1411,6 +1416,13 @@ int main(int argc, char* argv[]) {
     u64 shown_sequence = 0;
     u32 shown_game_frame = 0;
     bool bottom_shown = true;
+    // Weak tags do not keep the renderer's limited buffer pool alive.
+    struct BottomTag {
+        std::weak_ptr<const mh4n::present::SharedPicture> shared;
+        std::weak_ptr<const std::vector<u8>> pixels;
+        u32 frame=0;
+    };
+    BottomTag bottom_tags[16]; unsigned bottom_tag_next=0;
     bool running = true;
     bool quitting = false;
     bool paused_minimized = false, paused_for_menu = false;
@@ -1497,8 +1509,14 @@ int main(int argc, char* argv[]) {
     unsigned modern_settings_version = ~0u;
     bool modern_dpad_items = false;
     auto send_input = [&] {
-        const UiInput ui = ui_take_input();
-        const ControlsInput pad = controls_input(ScriptClock(shown_game_frame));
+        UiInput ui=ui_take_input();
+        RadialItems::focused=!paused_minimized && !touching && (SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)!=0;
+        const ControlsInput pad=controls_input(ScriptClock(shown_game_frame));
+        if (RadialItems::capture) ui=UiInput{};
+        if (RadialItems::camera_block) {
+            ui.cstick_x=ui.cstick_y=0; ui.cam_yaw=ui.cam_pitch=0;
+            Port::Hooks::ClearCameraTurn();
+        }
         mh4n::InputState in;
         // Optional host-only item scrolling. Track edges even when inactive, so a held direction
         // does not become a fresh item step on entering a hunt or enabling the option.
@@ -1521,7 +1539,7 @@ int main(int argc, char* argv[]) {
         modern_dpad_last = dpad;
         u32 game_buttons = pad.buttons;
         bool can_scroll = false;
-        if (modern_dpad_items && !ui_settings_open() && !touch_editor_holds() && !pc_help_open()) {
+        if (modern_dpad_items && !RadialItems::capture && !ui_settings_open() && !touch_editor_holds() && !pc_help_open()) {
             const auto state = Port::Hooks::CurrentGameState();
             if (state.place == Port::Hooks::GameState::PLACE_QUEST && state.menu == 0 &&
                 state.front_end != 1) {
@@ -1574,8 +1592,9 @@ int main(int argc, char* argv[]) {
         in.buttons |= town_buttons();
         {
             int tx = 0, ty = 0;
-            int t = touching ? -1 : town_touch(&tx, &ty);
-            if (t != 1 && !touching && pc_key_touch(&tx, &ty) == 1) t = 1;  // (a key's tap: the item shortcuts, pc_input.h)
+            int t=touching?-1:RadialItems::touch(&tx,&ty);
+            if (t<0 && !touching) t=town_touch(&tx,&ty);
+            if (t!=1 && !touching && !RadialItems::capture && pc_key_touch(&tx,&ty)==1) t=1;  // (a key's tap: the item shortcuts, pc_input.h)
             if (t != town_touch_last || (t == 1 && (tx != town_touch_x || ty != town_touch_y))) {
                 if (auto* rt = g_runtime.load()) {
                     if (auto live = mh4n::input_live::Find(*rt)) {
@@ -1669,6 +1688,12 @@ int main(int argc, char* argv[]) {
         }
         if (had_events) send_input();
 
+        // Observe town state before deciding which pictures may be shown.
+        town_set_modern(app_setting_bool("ModernTweaks","TownActions",false));
+        {
+            const auto game=Port::Hooks::CurrentGameState();
+            town_set_game(game.place,game.menu,game.frame,game.town_panel);
+        }
         // the newest screens (taken under the lock, uploaded outside it)
         {
             ScreenPicture top, bottom;
@@ -1695,7 +1720,15 @@ int main(int argc, char* argv[]) {
                 shared_screens_show_pixels(top_view, top.pixels, static_cast<int>(top.w), static_cast<int>(top.h));
                 new_picture = new_top = true;
             }
-            const bool want_bottom = bottom_shown || bottom_view.texture == nullptr || quick_items_needs_touch_screen();
+            const bool want_bottom=bottom_shown || bottom_view.texture==nullptr || quick_items_needs_touch_screen() ||
+                                   RadialItems::active || town_needs_bottom();
+            if (want_bottom && bottom.game_frame && (bottom.shared || bottom.pixels)) {
+                const auto& last=bottom_tags[(bottom_tag_next+15)%16];
+                if (last.frame!=bottom.game_frame || last.shared.lock()!=bottom.shared || last.pixels.lock()!=bottom.pixels) {
+                    bottom_tags[bottom_tag_next]=BottomTag{bottom.shared,bottom.pixels,bottom.game_frame};
+                    bottom_tag_next=(bottom_tag_next+1)%16;
+                }
+            }
             if (want_bottom && bottom.shared != nullptr) {
                 if (bottom.shared != bottom_view.picture && shared_screens_show(bottom_view, bottom.shared, bottom.region))
                     bottom_dirty = true;
@@ -1706,12 +1739,22 @@ int main(int argc, char* argv[]) {
             // (the renderer's pictures its GPU had not finished: the newest one finished since)
             if (pc_screens_poll(top_view)) new_picture = new_top = true;
             if (pc_screens_poll(bottom_view)) bottom_dirty = true;
+            u32 bottom_frame=0;
+            for (unsigned k=0;k<16;++k) {
+                const auto& tag=bottom_tags[(bottom_tag_next+15-k)%16];
+                if (tag.frame && ((bottom_view.picture && tag.shared.lock()==bottom_view.picture) ||
+                    (!bottom_view.picture && bottom_view.uploaded && tag.pixels.lock()==bottom_view.uploaded))) {
+                    bottom_frame=tag.frame; break;
+                }
+            }
+            town_set_bottom_frame(bottom_frame);
+            RadialItems::bottom_frame(bottom_frame);
             if (bottom_dirty) new_picture = true, bottom_dirty = false;
         }
         SDL_FRect town_rect{};
         float town_alpha = 1;
         const bool town_large = town_view(win_w, win_h, &town_rect, &town_alpha);
-        bottom_shown = ui_bottom_wanted() || town_large;
+        bottom_shown=ui_bottom_wanted() || (town_large && !town_modern());
         if (settings_panel_closed_now()) {
             display = ReadDisplayOptions();
             pc_display_apply(window);
@@ -1741,7 +1784,8 @@ int main(int argc, char* argv[]) {
             static bool every_frame = false;
             if (every_read != app_settings_version())
                 every_read = app_settings_version(), every_frame = app_setting_bool("Graphics", "QuickItemsEveryFrame", false);
-            const int mode = bottom_shown ? 0 : quick_items_needs_touch_screen() ? (every_frame ? 0 : 2) : 1;
+            const int mode=(bottom_shown || town_needs_bottom() || RadialItems::active)?0:
+                           quick_items_needs_touch_screen()?(every_frame?0:2):1;
             if (mode == 2 && g_touch_mode.load(std::memory_order_relaxed) != 2) {
                 g_items_hot_until.store(SDL_GetTicks() + 600, std::memory_order_relaxed);
                 if (g_touch_mode.load(std::memory_order_relaxed) == 1) g_items_picture.store(false, std::memory_order_relaxed);
@@ -1806,7 +1850,6 @@ int main(int argc, char* argv[]) {
                 state.hud[k].anchor = SDL_FPoint{t.x + game.hud[k].anchor[0] * t.w, t.y + game.hud[k].anchor[1] * t.h};
             }
             ui_set_game_state(state);
-            town_set_game(game.place, game.menu, game.frame, game.town_panel);
         }
         {
             // A present when there is something to show (a new picture, an input, the menu open), at 30 a second for a
@@ -1893,6 +1936,7 @@ int main(int argc, char* argv[]) {
                     shared_screens_draw(made_view, top, win_w, win_h);
                 }
                 if (layout.bottom_shown) shared_screens_draw(bottom_view, layout.bottom, win_w, win_h, layout.bottom_alpha);
+                RadialItems::draw_tiles(bottom_view,win_w,win_h);
                 if (hdr) pc_hdr_overlay(renderer);
                 ui_frame(win_w, win_h, UiScreens{layout.top_full, layout.bottom, layout.bottom_shown}, true);
                 if (hdr) pc_hdr_present(renderer, pc_display_vsync());
@@ -1927,7 +1971,8 @@ int main(int argc, char* argv[]) {
             }
             shared_screens_draw(bottom_view, layout.bottom, win_w, win_h, layout.bottom_alpha);
         }
-        if (g_items_picture.load(std::memory_order_relaxed)) quick_items_draw(bottom_view, win_w, win_h, display.opacity);
+        if (!RadialItems::active && g_items_picture.load(std::memory_order_relaxed)) quick_items_draw(bottom_view, win_w, win_h, display.opacity);
+        RadialItems::draw_tiles(bottom_view,win_w,win_h);
         static bool first_picture_told = false;
         if (top_view.texture != nullptr && !first_picture_told) {
             first_picture_told = true;
