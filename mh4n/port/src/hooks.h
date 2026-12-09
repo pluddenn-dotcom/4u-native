@@ -111,6 +111,8 @@ void HoldItemBarOpen(bool open);
 void SetHideOverheadItemIcon(bool hide);
 // Modern item-bar visual hints (safe from the app thread).
 void SetModernItemPrompts(bool on);
+// Independent, visual-only suppression of the item bar's L hint.
+void SetHideItemBarLHint(bool hide);
 void SetModernItemBarOpen(bool open);
 void ScrollModernItemBar(int direction);
 

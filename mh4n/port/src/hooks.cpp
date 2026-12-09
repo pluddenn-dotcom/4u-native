@@ -851,6 +851,7 @@ u32 EdgeRows();                     // (the width the HUD's sides go to: below)
 
 bool ModernItemGlyphs();
 std::atomic<bool> modern_item_prompts{false};
+std::atomic<bool> hide_item_bar_l_hint{false};
 std::atomic<int> test_stall_ms{0};  // (tests: test_stall, the runner's --set)
 
 void Frame(RCtx* ctx, RFunc original) {
@@ -895,7 +896,7 @@ void Frame(RCtx* ctx, RFunc original) {
         !line.empty())
         LogInfo("{}", line);
     OneScreen::ModernItemPrompts(ctx, modern_item_prompts.load(std::memory_order_relaxed) && GameFunctionsKnown(),
-                                 ModernItemGlyphs());
+                                 ModernItemGlyphs(), hide_item_bar_l_hint.load(std::memory_order_relaxed) && GameFunctionsKnown());
     u32 rewards = 0, rewards_left = 0, rewards_part = 0;
     const bool rewards_held = QolRewardsHold(ctx, &rewards, &rewards_left, &rewards_part);
     DlcFlagsStep(ctx);
@@ -4675,6 +4676,10 @@ void TapTargetCamera() {
 
 void HoldItemBarOpen(bool open) {
     item_open_asked = open;
+}
+
+void SetHideItemBarLHint(bool hide) {
+    hide_item_bar_l_hint.store(hide, std::memory_order_relaxed);
 }
 
 void SetModernItemPrompts(bool on) {

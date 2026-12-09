@@ -396,7 +396,7 @@ void Cut(RCtx* ctx, u32 draw, bool cut) {
 // Independently of single-screen placement, adapt ui205's hints to modern scrolling.
 // The game's own pane visibility and redraw mechanism is also used by HidePanes.
 // Track only bits we actually cleared, and restore only a pane still in the live group.
-void ModernItemPrompts(RCtx* ctx, bool on, bool dpad_selection) {
+void ModernItemPrompts(RCtx* ctx, bool on, bool dpad_selection, bool hide_l_hint) {
     struct Note { u32 group, data, hash; bool seen; };
     static std::unordered_map<u32, Note> changed;
     static std::unordered_map<u32, Note> glyphs;
@@ -406,11 +406,13 @@ void ModernItemPrompts(RCtx* ctx, bool on, bool dpad_selection) {
         const char* value = std::getenv("MH4N_MODERN_DIRECTION_GLYPHS");
         return value != nullptr && std::string_view(value) == "1";
     }();
-    if (!on && changed.empty() && glyphs.empty()) return;
+    if (!on && !hide_l_hint && changed.empty() && glyphs.empty()) return;
     if (!SMHLAYOUT_INSTANCE.Known() || !GAME_CONTROL.Known() || !FN_PANE_REDRAW.Known()) return;
     const auto heap = [](u32 p) { return p >= 0x08000000 && p < 0x10000000 && !(p & 3); };
     const u32 control = rd32(ctx, GAME_CONTROL);
-    on = on && heap(control) && rd8(ctx, control + GAME_CONTROL_MODE) == 1;
+    const bool hunting = heap(control) && rd8(ctx, control + GAME_CONTROL_MODE) == 1;
+    on = on && hunting;
+    hide_l_hint = hide_l_hint && hunting;
     const u32 layout = rd32(ctx, SMHLAYOUT_INSTANCE);
     const u32 main = heap(layout) ? rd32(ctx, layout + SMHLAYOUT_MAIN) : 0;
     const u32 list = heap(main) ? rd32(ctx, main + ULAYOUT_GROUPS) : 0;
@@ -425,7 +427,8 @@ void ModernItemPrompts(RCtx* ctx, bool on, bool dpad_selection) {
     for (u32 i = 0; i < count; ++i) {
         const u32 group = rd32(ctx, list + 4 * i);
         if (!heap(group) || rd32(ctx, group) != 0x1833e2c8) continue; // ui205 item selection
-        const bool hide = on && ((rd32(ctx, group + GROUP_FLAGS) & VIEW_MASK) >> VIEW_SHIFT) == VIEW_TOP;
+        const bool top = ((rd32(ctx, group + GROUP_FLAGS) & VIEW_MASK) >> VIEW_SHIFT) == VIEW_TOP;
+        const bool hide = hide_l_hint && top;
         u32 stack[16];
         int depth = 0;
         u32 pane = rd32(ctx, group + GROUP_FIRST_PANE);
@@ -473,7 +476,7 @@ void ModernItemPrompts(RCtx* ctx, bool on, bool dpad_selection) {
                     auto it = glyphs.find(pane);
                     const bool ours = it != glyphs.end() && it->second.group == group &&
                                       it->second.data == data && it->second.hash == name;
-                    const bool replace = hide && dpad_selection && size_ok && direction_atlas;
+                    const bool replace = on && top && dpad_selection && size_ok && direction_atlas;
                     if (replace && u == original_u && v == original_v) {
                         glyphs[pane] = Note{group, data, name, true};
                         wr32(ctx, data + 0x30, dpad_u);

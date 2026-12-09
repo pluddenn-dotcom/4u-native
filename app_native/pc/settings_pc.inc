@@ -17,6 +17,7 @@ void pc_draft_load(PcDraft& d) {
     d.shared_tiling = app_setting("Graphics", "SharedImageTiling", "auto");
     if (d.shared_tiling != "linear" && d.shared_tiling != "optimal") d.shared_tiling = "auto";
     d.modern_dpad_items = app_setting_bool("ModernTweaks", "DpadItems", false);
+    d.modern_hide_item_bar_l_hint = app_setting_bool("ModernTweaks", "HideItemBarLHint", false);
     d.modern_hide_overhead_item_icon = app_setting_bool("ModernTweaks", "HideOverheadItemIcon", false);
     d.hdr = app_setting_bool("Colour", "HDR", false);
     d.hdr_brightness = std::clamp(app_setting_int("Colour", "HDRBrightness", 0), -100, 100);
@@ -36,6 +37,8 @@ void pc_draft_save(const PcDraft& d, const PcDraft& o) {
     app_setting_set("Graphics", "Gpu", d.gpu);
     if (d.shared_tiling != o.shared_tiling) app_setting_set("Graphics", "SharedImageTiling", d.shared_tiling);
     if (d.modern_dpad_items != o.modern_dpad_items) app_setting_set("ModernTweaks", "DpadItems", d.modern_dpad_items ? "on" : "off");
+    if (d.modern_hide_item_bar_l_hint != o.modern_hide_item_bar_l_hint)
+        app_setting_set("ModernTweaks", "HideItemBarLHint", d.modern_hide_item_bar_l_hint ? "on" : "off");
     if (d.modern_hide_overhead_item_icon != o.modern_hide_overhead_item_icon)
         app_setting_set("ModernTweaks", "HideOverheadItemIcon", d.modern_hide_overhead_item_icon ? "on" : "off");
     app_setting_set("Colour", "HDR", d.hdr ? "on" : "off");
@@ -260,14 +263,18 @@ void pc_rows_modern_tweaks(std::vector<Row>& r) {
          : en_es("Modern Controls IPS not detected. Native tweaks can be used independently.",
                  "IPS Modern Controls no detectado. Los ajustes nativos son independientes."));
     add_bool(r, "modern.dpad_items", en_es("D-pad item scrolling", "Objetos con la cruceta"), &s.draft.pc.modern_dpad_items);
-    r.back().help = en_es("During a hunt, the D-pad no longer turns the camera. Tap left or right to select an item or hold to scroll repeatedly without L. The item bar expands while scrolling and collapses after a short delay. The original L hint is hidden. Combat buttons retain their normal actions; holding L uses the original selection controls. Up and down are reserved. Menus and towns are unchanged. Off by default.",
-                          "Durante una misión, la cruceta ya no gira la cámara. Pulsa izquierda o derecha para elegir un objeto o mantenlo para desplazarte sin L. La barra se amplía al desplazarse y se contrae poco después. Se oculta el aviso original de L. Los botones de combate conservan su función; mantener L usa los controles originales. Arriba y abajo quedan reservados. Menús y pueblos no cambian. Desactivado por defecto.");
+    r.back().help = en_es("During a hunt, the D-pad no longer turns the camera. Tap left or right to select an item or hold to scroll repeatedly without L. The item bar expands while scrolling and collapses after a short delay. Combat buttons retain their normal actions; holding L uses the original selection controls. Up and down are reserved. Menus and towns are unchanged. Off by default.",
+                          "Durante una misión, la cruceta ya no gira la cámara. Pulsa izquierda o derecha para elegir un objeto o mantenlo para desplazarte sin L. La barra se amplía al desplazarse y se contrae poco después. Los botones de combate conservan su función; mantener L usa los controles originales. Arriba y abajo quedan reservados. Menús y pueblos no cambian. Desactivado por defecto.");
+    add_bool(r, "modern.hide_item_bar_l_hint", en_es("Hide item-bar L hint", "Ocultar aviso L de la barra de objetos"), &s.draft.pc.modern_hide_item_bar_l_hint);
+    r.back().help = en_es("Hide only the L button hint and its frame on the quest item bar. Does not change the L button's actions or D-pad scrolling. Works independently of other Modern Tweaks. Off by default.",
+                          "Oculta solo el aviso del botón L y su marco en la barra de objetos de misión. No cambia las acciones de L ni la selección con la cruceta. Funciona de forma independiente. Desactivado por defecto.");
     add_bool(r, "modern.hide_overhead_item_icon", en_es("Hide overhead item icon", "Ocultar icono de objeto sobre el cazador"), &s.draft.pc.modern_hide_overhead_item_icon);
     r.back().help = en_es("Hide the selected item popup above the hunter during item selection. The normal item bar and interaction prompts retain their original behavior. Works with D-pad and original L selection independently of other Modern Tweaks. Off by default.",
                           "Oculta el icono del objeto seleccionado sobre el cazador durante la selección. La barra de objetos y los avisos de interacción conservan su comportamiento original. Funciona con la cruceta y la selección original con L, independientemente de otros ajustes modernos. Desactivado por defecto.");
 }
 void pc_reset_modern_tweaks() {
     s.draft.pc.modern_dpad_items = false;
+    s.draft.pc.modern_hide_item_bar_l_hint = false;
     s.draft.pc.modern_hide_overhead_item_icon = false;
 }
 MENU_ENTRY("gameplay/modern_tweaks", 10, pc_rows_modern_tweaks, pc_reset_modern_tweaks);

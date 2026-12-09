@@ -15,6 +15,7 @@ struct PcDraft {
     std::string gpu;                   // [Graphics] Gpu: "" the renderer's own choice, else a part of a GPU's name
     std::string shared_tiling = "auto"; // [Graphics] SharedImageTiling: auto, linear, optimal (restart)
     bool modern_dpad_items = false;    // [ModernTweaks] DpadItems, live; independent of code mods
+    bool modern_hide_item_bar_l_hint = false; // [ModernTweaks] HideItemBarLHint, live
     bool modern_hide_overhead_item_icon = false; // [ModernTweaks] HideOverheadItemIcon, live
     bool hdr = false;                  // [Colour] HDR (pc_hdr.h: a restart)
     int hdr_brightness = 0;            // [Colour] HDRBrightness: -100..100, the paper white 203 nits times 2^(x/100)
