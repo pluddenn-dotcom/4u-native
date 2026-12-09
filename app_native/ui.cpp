@@ -17,6 +17,9 @@
 #include "game_keyboard.h"
 #include "hunt_bars.h"
 #include "quick_items.h"
+#ifndef __ANDROID__
+#include "radial_menu.h"
+#endif
 #include "hunt_numbers.h"
 #include "settings_panel.h"
 #include "touch.h"
@@ -283,6 +286,9 @@ void ui_frame(int width, int height, const UiScreens& screens, bool controller) 
     const bool menu = g_settings_open && !settings_panel_chat_floating();
     if (!menu && !thanks) hunt_numbers_draw(screens.top);  // (1.0.1: damage numbers, under the controls)
     if (!menu && !thanks) hunt_bars_draw(screens.top);     // (1.0.1: the monsters' health bars, the same)
+#ifndef __ANDROID__
+    if (!menu && !thanks) RadialMenu::Draw(screens.top);
+#endif
     if (!menu && !thanks) quick_items_draw_stand_in();     // (1.0.1.1: the quick items' stand-in, the editor's)
     if (!menu && !town_busy() && !weapon_tree_is_open() && !thanks) touch_frame(width, height, screens, controller, in);
     if (!menu && !thanks) town_frame(width, height, controller);

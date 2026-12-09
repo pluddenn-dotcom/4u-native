@@ -55,6 +55,9 @@ struct ControlsInput {
     std::int16_t circle_x = 0, circle_y = 0;  // the Circle Pad, -156..156, y up
     std::int16_t cstick_x = 0, cstick_y = 0;  // the C-stick, same units
     bool zl = false, zr = false;
+    // Raw, dead-zone-adjusted right-stick direction, before the camera's speed/curve/inversion.
+    float radial_x = 0, radial_y = 0;
+    bool radial_l = false;  // physical L1 only, not a remapped R3
     float cam_yaw = 0, cam_pitch = 0;  // degrees to turn the camera by (Port::Hooks::AddCameraTurn), this turn's
 };
 

@@ -64,6 +64,7 @@
 #include "gpu/backend/driver_hooks.h"
 #include "perfstats.h"
 #include "quick_items.h"
+#include "radial_menu.h"
 #include "services/fs/dump_source.h"
 #include "settings_panel.h"
 #include "shared_screens.h"
@@ -1496,6 +1497,7 @@ int main(int argc, char* argv[]) {
     constexpr u64 modern_repeat_delay = 300, modern_repeat_interval = 100, modern_bar_linger = 750;
     unsigned modern_settings_version = ~0u;
     bool modern_dpad_items = false;
+    u32 radial_page_last = 0;
     auto send_input = [&] {
         const UiInput ui = ui_take_input();
         const ControlsInput pad = controls_input(ScriptClock(shown_game_frame));
@@ -1505,6 +1507,7 @@ int main(int argc, char* argv[]) {
         if (modern_settings_version != app_settings_version()) {
             modern_settings_version = app_settings_version();
             modern_dpad_items = app_setting_bool("ModernTweaks", "DpadItems", false);
+            RadialMenu::ReadSettings();
             Port::Hooks::SetModernItemPrompts(modern_dpad_items);
             const bool hide_l_hint = app_setting_bool("ModernTweaks", "HideItemBarLHint", false);
             Port::Hooks::SetHideItemBarLHint(hide_l_hint);
@@ -1520,6 +1523,17 @@ int main(int argc, char* argv[]) {
         const u32 pressed = dpad & ~modern_dpad_last;
         modern_dpad_last = dpad;
         u32 game_buttons = pad.buttons;
+        const u32 pages = pad.buttons & (mh4n::kPadUp | mh4n::kPadDown);
+        const u32 page_edge = pages & ~radial_page_last;
+        radial_page_last = pages;
+        const auto radial_state = Port::Hooks::CurrentGameState();
+        const bool radial_allowed = radial_state.place == Port::Hooks::GameState::PLACE_QUEST &&
+            radial_state.menu == 0 && radial_state.item_bar_shown == 1 && radial_state.front_end != 1 &&
+            !ui_settings_open() && !touch_editor_holds() && !pc_help_open() && !paused_minimized &&
+            (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+        const bool radial_capture = RadialMenu::Update(radial_allowed, pad.radial_l, pad.radial_x, pad.radial_y,
+            page_edge == mh4n::kPadUp ? -1 : page_edge == mh4n::kPadDown ? 1 : 0, radial_state);
+        if (radial_capture) game_buttons &= ~(mh4n::kPadL | camera_directions);
         bool can_scroll = false;
         if (modern_dpad_items && !ui_settings_open() && !touch_editor_holds() && !pc_help_open()) {
             const auto state = Port::Hooks::CurrentGameState();
@@ -1528,7 +1542,7 @@ int main(int argc, char* argv[]) {
                 // Reserve all four directions during a hunt; only scroll with the bar visible.
                 game_buttons &= ~camera_directions;
                 // Give a held original L button priority over modern item selection.
-                can_scroll = state.item_bar_shown == 1 && !paused_minimized &&
+                can_scroll = !radial_capture && state.item_bar_shown == 1 && !paused_minimized &&
                              ((pad.buttons | ui.buttons) & mh4n::kPadL) == 0 &&
                              (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
             }
@@ -1566,11 +1580,12 @@ int main(int argc, char* argv[]) {
         in.circle_y = ui_circle ? ui.circle_y : pad.circle_y;
         in.cstick_x = ui_cstick ? ui.cstick_x : pad.cstick_x;
         in.cstick_y = ui_cstick ? ui.cstick_y : pad.cstick_y;
+        if (radial_capture) in.cstick_x = in.cstick_y = 0;
         in.zl = pad.zl || ui.zl;
         in.zr = pad.zr || ui.zr;
         Port::Hooks::SetHostTriggers(in.zl, in.zr);
         const float yaw = ui.cam_yaw + pad.cam_yaw, pitch = ui.cam_pitch + pad.cam_pitch;
-        if (yaw != 0 || pitch != 0) Port::Hooks::AddCameraTurn(yaw, pitch);
+        if (!radial_capture && (yaw != 0 || pitch != 0)) Port::Hooks::AddCameraTurn(yaw, pitch);
         in.buttons |= town_buttons();
         {
             int tx = 0, ty = 0;
@@ -1814,7 +1829,7 @@ int main(int argc, char* argv[]) {
             const u64 now = SDL_GetTicks();
             const bool recent_input = now - last_input_ms < 400;
             const bool due = now - last_present_ms >= (recent_input ? 33u : 250u);
-            const bool nothing_new = !new_picture && !ui_settings_open();
+            const bool nothing_new = !new_picture && !ui_settings_open() && !RadialMenu::Visible();
             if (nothing_new && !had_events && !due && !live) {
                 send_input();
                 SDL_WaitEventTimeout(nullptr, pc_screens_pending(views, 2) ? 1 : recent_input ? 4 : 16);

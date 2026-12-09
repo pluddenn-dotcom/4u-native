@@ -1,0 +1,125 @@
+// PC-only radial menu prototype. All UI state is on the app thread;
+// the game thread publishes the pouch and accepts validated selection requests.
+// This stage SELECTS the item. Automatic use, original sprites/names, and an
+// in-game assignment editor are deliberately not implemented yet.
+#pragma once
+#include "app_settings.h"
+#include "hooks.h"
+#include "mh4u_ui_style.h"
+#include <SDL3/SDL.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace RadialMenu {
+inline bool enabled=false, open=false, last_l=false, armed=false, wait_neutral=false;
+inline int wheel=0, selected=-1, configured[4][8]{}, ids[4][8]{}, counts[4][8]{};
+inline float size=.22f, x=.76f, y=.66f;
+inline constexpr float pi=3.14159265358979323846f;
+inline bool Visible() { return open; }
+inline void ReadSettings() {
+    enabled=app_setting_bool("ModernTweaks","RadialMenu",false);
+    size=std::clamp(app_setting_int("RadialMenu","Size",22),12,35)/100.f;
+    x=std::clamp(app_setting_int("RadialMenu","X",76),0,100)/100.f;
+    y=std::clamp(app_setting_int("RadialMenu","Y",66),0,100)/100.f;
+    for(int w=0;w<4;++w) for(int i=0;i<8;++i) {
+        char key[40]; std::snprintf(key,sizeof(key),"Wheel%dSlot%d",w+1,i+1);
+        configured[w][i]=std::clamp(app_setting_int("RadialMenu",key,-1),-1,65535);
+    }
+    Port::Hooks::SetRadialMenuEnabled(enabled);
+}
+inline void Fill(const Port::Hooks::GameState& g) {
+    int unique[Port::Hooks::RADIAL_POUCH_SLOTS]{}, n=0;
+    for(const auto& item:g.radial_pouch) {
+        if (!item.id || !item.count) continue;
+        if(std::find(unique,unique+n,item.id)==unique+n) unique[n++]=item.id;
+    }
+    for(int w=0;w<4;++w) for(int i=0;i<8;++i) {
+        const int index=w*8+i;
+        ids[w][i]=configured[w][i]>=0?configured[w][i]:(index<n?unique[index]:0);
+        counts[w][i]=0;
+        for(const auto& item:g.radial_pouch)
+            if(item.id && item.id==ids[w][i]) counts[w][i]+=item.count;
+    }
+}
+// Return true while the wheel owns L1 and the camera stick. Switching uses
+// D-pad up/down; the ordinary D-pad item bar is untouched outside the wheel.
+inline bool Update(bool allowed,bool l,float sx,float sy,int wheel_delta,const Port::Hooks::GameState& g) {
+    const bool rising=l&&!last_l;
+    last_l=l;
+    const float magnitude=std::hypot(sx,sy);
+    if(!enabled || !allowed || !g.radial_pouch_valid) {
+        open=false; selected=-1; armed=false; wait_neutral=false;
+        return false;
+    }
+    if(!open && rising) {
+        open=true; selected=-1; armed=magnitude<.25f; wait_neutral=false;
+        Fill(g);
+    }
+    if(open && !l) {
+        if(armed && selected>=0 && ids[wheel][selected] && counts[wheel][selected]>0)
+            Port::Hooks::RequestRadialItemSelection(static_cast<std::uint16_t>(ids[wheel][selected]),g.frame);
+        open=false; selected=-1; armed=false; wait_neutral=magnitude>.25f;
+        return true;
+    }
+    if(!open) {
+        if(magnitude<.25f) wait_neutral=false;
+        return wait_neutral;
+    }
+    if(wheel_delta) {
+        wheel=(wheel+wheel_delta+4)%4;
+        selected=-1; armed=magnitude<.25f;
+    }
+    // Preserve the assignments captured when opened, even if a slot disappears.
+    for(int w=0;w<4;++w) for(int i=0;i<8;++i) {
+        counts[w][i]=0;
+        for(const auto& item:g.radial_pouch)
+            if(item.id && item.id==ids[w][i]) counts[w][i]+=item.count;
+    }
+    if(magnitude<.25f) { armed=true; selected=-1; }
+    else if(armed && magnitude>.55f) {
+        // y is up. Slot zero is twelve o'clock, then clockwise.
+        const float angle=std::atan2(sx,sy);
+        selected=(static_cast<int>(std::floor(angle/(pi/4)+.5f))+8)%8;
+    }
+    return true;
+}
+inline void Draw(const SDL_FRect& top) {
+    if(!open || top.w<=0 || top.h<=0) return;
+    using namespace Mh4uUi;
+    auto* dl=ImGui::GetBackgroundDrawList();
+    const float r=std::min(top.h*size,top.w*.42f);
+    const float pad=r+5;
+    const float cx=std::clamp(top.x+top.w*x,top.x+pad,std::max(top.x+pad,top.x+top.w-pad));
+    const float cy=std::clamp(top.y+top.h*y,top.y+pad,std::max(top.y+pad,top.y+top.h-pad-r*.19f));
+    const ImVec2 c(cx,cy);
+    auto point=[&](float a,float radius){return ImVec2(c.x+std::sin(a)*radius,c.y-std::cos(a)*radius);};
+    for(int i=0;i<8;++i) {
+        const float a=i*pi/4;
+        const float lo=a-pi/8+.018f, hi=a+pi/8-.018f;
+        const ImVec2 wedge[]={point(lo,r*.38f),point(lo,r),point(hi,r),point(hi,r*.38f)};
+        const bool lit=selected==i, available=counts[wheel][i]>0;
+        Polygon(dl,wedge,4,lit?IM_COL32(119,78,27,245):Wood,Shadow,std::max(2.f,r*.035f));
+        Polygon(dl,wedge,4,lit?IM_COL32(119,78,27,245):Wood,lit?Gold:Ochre,std::max(1.f,r*.012f));
+        Diamond(dl,point(a,r*.93f),r*.025f,lit?Gold:Muted);
+        const ImVec2 cell=point(a,r*.68f);
+        const float h=r*.105f;
+        dl->AddRectFilled(ImVec2(cell.x-h,cell.y-h),ImVec2(cell.x+h,cell.y+h),available?Parchment:Dark,2);
+        dl->AddRect(ImVec2(cell.x-h,cell.y-h),ImVec2(cell.x+h,cell.y+h),lit?Gold:Ochre);
+        char id[16], qty[16];
+        if(ids[wheel][i]) std::snprintf(id,sizeof(id),"%d",ids[wheel][i]);
+        else std::snprintf(id,sizeof(id),"-");
+        std::snprintf(qty,sizeof(qty),"%d",counts[wheel][i]);
+        // Numeric IDs are intentionally debug labels, not guessed item names/icons.
+        CenterText(dl,cell,r*.088f,available?Ink:Muted,id);
+        CenterText(dl,ImVec2(cell.x,cell.y+h+r*.07f),r*.09f,available?Parchment:Muted,qty);
+    }
+    ImVec2 inner[8]; for(int i=0;i<8;++i) inner[i]=point((i+.5f)*pi/4,r*.35f);
+    Polygon(dl,inner,8,Dark,Ochre,std::max(1.f,r*.014f));
+    char page[16];std::snprintf(page,sizeof(page),"Wheel %d",wheel+1);
+    CenterText(dl,ImVec2(cx,cy-r*.07f),r*.105f,Gold,page);
+    CenterText(dl,ImVec2(cx,cy+r*.09f),r*.075f,Parchment,"L1");
+    for(int i=0;i<4;++i) Diamond(dl,ImVec2(cx+(i-1.5f)*r*.11f,cy+r*1.065f),r*.027f,i==wheel?Gold:Muted);
+    CenterText(dl,ImVec2(cx,cy+r*1.18f),r*.085f,Parchment,"Release L1 to select");
+}
+}

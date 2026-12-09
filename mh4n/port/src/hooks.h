@@ -116,6 +116,12 @@ void SetHideItemBarLHint(bool hide);
 void SetModernItemBarOpen(bool open);
 void ScrollModernItemBar(int direction);
 
+// Experimental radial menu: only the local hunter's current quest pouch.
+// Requests are consumed on the game thread, and never write item IDs or counts.
+void SetRadialMenuEnabled(bool enabled);
+void RequestRadialItemSelection(std::uint16_t item_id, std::uint32_t snapshot_frame);
+constexpr int RADIAL_POUCH_SLOTS = 46;
+
 /// A tap on the target camera (the app's tap on its icon, which the single-screen mod puts on the top screen): what the
 /// touch screen's panel does with a tap (one monster: on and off; two: the first, the second, off). In a hunt, at the
 /// next frame. Any thread.
@@ -161,6 +167,10 @@ struct GameState {
     int items_wide = 0;         // 1 the panel's wide form: that slot and the one beside it (slot + 3)
     int touch_items_slot = -1;  // the same panel on the touch screen now whatever quick_items says (the PC's keys tap
     int touch_items_wide = 0;   // its items): its slot while a quest's small panels are up, -1 none; its wide form
+    // Read-only snapshot of the quest inventory (valid only in supported hunts).
+    struct RadialItem { std::uint16_t id = 0; std::uint16_t count = 0; };
+    RadialItem radial_pouch[RADIAL_POUCH_SLOTS]{};
+    bool radial_pouch_valid = false;
     std::uint32_t frame = 0;    // the game's frame counter when this was worked out
     struct HudPart {
         int shown = 0;          // 1 drawn in the last frames
